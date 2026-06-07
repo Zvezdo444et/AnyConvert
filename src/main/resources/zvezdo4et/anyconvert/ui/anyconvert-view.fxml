@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<?import javafx.scene.control.cell.PropertyValueFactory?>
+<?import javafx.geometry.Insets?>
+
+<?import java.net.URL?>
+<VBox fx:id="root" prefHeight="700.0" prefWidth="900.0" xmlns:fx="http://javafx.com/fxml"
+      fx:controller="zvezdo4et.anyconvert.controller.AnyConvertController">
+    <stylesheets>
+        <URL value="@theme.css" />
+    </stylesheets>
+    <MenuBar>
+        <Menu text="Файл">
+            <Menu fx:id="recentMenu" text="Недавние папки">
+            </Menu>
+            <MenuItem text="Очистить недавние папки" onAction="#onClearRecentFolders"/>
+        </Menu>
+    </MenuBar>
+    <VBox spacing="10" style="-fx-background-color: #f4f4f4;">
+
+        <padding><Insets top="10" right="10" bottom="10" left="10"/></padding>
+        <HBox spacing="15" alignment="CENTER_LEFT">
+            <VBox spacing="5">
+                <Label text="Из формата:" style="-fx-font-weight: bold;"/>
+                <ComboBox fx:id="sourceFormatCombo" prefWidth="120"/>
+            </VBox>
+            <VBox spacing="5">
+                <Label text="В формат:" style="-fx-font-weight: bold;"/>
+                <ComboBox fx:id="targetFormatCombo" prefWidth="120"/>
+            </VBox>
+            <VBox spacing="5">
+                <Label text="Сохранить в:" style="-fx-font-weight: bold;"/>
+                <HBox spacing="10" alignment="CENTER_LEFT">
+                    <RadioButton fx:id="radioFolder" text="Папка"/>
+                    <RadioButton fx:id="radioZip" text="ZIP"/>
+                </HBox>
+            </VBox>
+        </HBox>
+        <ToolBar style="-fx-background-color: transparent; -fx-padding: 0;">
+            <Button fx:id="btnSelect" text="Выбрать файлы..." onAction="#onSelectFiles"/>
+            <Button fx:id="btnPaste" text="Вставить" onAction="#onPaste"/>
+            <Separator orientation="VERTICAL"/>
+            <Button fx:id="btnClear" text="Очистить" onAction="#clearList"/>
+            <Button fx:id="btnDelete" text="Удалить" onAction="#onDelete"/>
+            <Pane HBox.hgrow="ALWAYS" />
+            <Button fx:id="btnConvert" text="CONVERT" onAction="#onConvert"
+                    styleClass="primary-btn"/>
+        </ToolBar>
+    </VBox>
+    <SplitPane dividerPositions="0.6" orientation="VERTICAL" VBox.vgrow="ALWAYS">
+        <TableView fx:id="fileTable">
+            <columns>
+                <TableColumn text="Имя файла" prefWidth="300">
+                    <cellValueFactory><PropertyValueFactory property="name"/></cellValueFactory>
+                </TableColumn>
+                <TableColumn fx:id="sizeColumn" text="Размер" prefWidth="120">
+                    <cellValueFactory><PropertyValueFactory property="size"/></cellValueFactory>
+                </TableColumn>
+                <TableColumn text="Статус" prefWidth="120">
+                    <cellValueFactory><PropertyValueFactory property="status"/></cellValueFactory>
+                </TableColumn>
+            </columns>
+        </TableView>
+        <VBox spacing="5">
+            <padding><Insets top="5" right="10" bottom="10" left="10"/></padding>
+            <Label text="Лог процесса:"/>
+            <TextArea fx:id="logArea" editable="false" VBox.vgrow="ALWAYS" style="-fx-font-family: 'Consolas';"/>
+            <ProgressBar fx:id="progressBar" maxWidth="Infinity" progress="0.0" prefHeight="20.0"/>
+        </VBox>
+    </SplitPane>
+</VBox>
