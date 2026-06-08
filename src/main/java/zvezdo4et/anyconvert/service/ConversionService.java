@@ -8,6 +8,9 @@ import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.rendering.PDFRenderer;
 import zvezdo4et.anyconvert.model.FileTask;
+import zvezdo4et.anyconvert.util.ConversionValidator;
+import zvezdo4et.anyconvert.util.FfmpegImageConverter;
+import zvezdo4et.anyconvert.util.FfmpegLoader;
 
 import javax.imageio.*;
 import javax.imageio.spi.IIORegistry;
@@ -32,6 +35,7 @@ public class ConversionService {
         IIORegistry registry = IIORegistry.getDefaultInstance();
         ServiceLoader.load(ImageReaderSpi.class).forEach(registry::registerServiceProvider);
         ServiceLoader.load(ImageWriterSpi.class).forEach(registry::registerServiceProvider);
+        FfmpegLoader.init();
     }
 
     private static volatile boolean pluginsRegistered = false;
@@ -47,7 +51,7 @@ public class ConversionService {
         if (targetFormat == null || targetFormat.isEmpty()) {
             return Files.readAllBytes(file.toPath());
         }
-        return convertFile(file, targetFormat.toLowerCase(), 0);
+        return convertFile(file, targetFormat.toLowerCase(Locale.ROOT), 0);
     }
 
     public Task<Void> createConversionTask(
@@ -62,16 +66,17 @@ public class ConversionService {
             protected Void call() throws Exception {
                 ensurePluginsRegistered();
 
-                List<PdfEntry> expanded = expandTasks(fileList, targetFormat.toLowerCase());
-                int total = expanded.size();
+                List<PdfEntry> expanded = expandTasks(fileList, targetFormat.toLowerCase(Locale.ROOT));
+                int total        = expanded.size();
                 int successCount = 0;
-                int errorCount = 0;
+                int errorCount   = 0;
 
                 if (isZip) {
                     try (ZipOutputStream zos = new ZipOutputStream(
                             new BufferedOutputStream(new FileOutputStream(destination)))) {
                         for (int i = 0; i < total; i++) {
-                            if (processEntry(expanded.get(i), targetFormat.toLowerCase(), i, total, zos, null)) {
+                            if (processEntry(expanded.get(i), targetFormat.toLowerCase(Locale.ROOT),
+                                    i, total, zos, null)) {
                                 successCount++;
                             } else {
                                 errorCount++;
@@ -80,7 +85,8 @@ public class ConversionService {
                     }
                 } else {
                     for (int i = 0; i < total; i++) {
-                        if (processEntry(expanded.get(i), targetFormat.toLowerCase(), i, total, null, destination)) {
+                        if (processEntry(expanded.get(i), targetFormat.toLowerCase(Locale.ROOT),
+                                i, total, null, destination)) {
                             successCount++;
                         } else {
                             errorCount++;
@@ -97,9 +103,9 @@ public class ConversionService {
             private List<PdfEntry> expandTasks(List<FileTask> tasks, String fmt) {
                 List<PdfEntry> out = new ArrayList<>();
                 for (FileTask ft : tasks) {
-                    File src = new File(ft.getPath());
-                    String name = src.getName().toLowerCase();
-                    if (name.endsWith(".pdf") && !fmt.equals("pdf")) {
+                    File src  = new File(ft.getPath());
+                    String nm = src.getName().toLowerCase(Locale.ROOT);
+                    if (nm.endsWith(".pdf") && !fmt.equals("pdf")) {
                         try (PDDocument doc = Loader.loadPDF(src)) {
                             int pages = doc.getNumberOfPages();
                             for (int p = 0; p < pages; p++) {
@@ -121,14 +127,12 @@ public class ConversionService {
                 FileTask ft     = entry.task;
                 File     source = entry.file;
                 String baseName = stripExtension(source.getName());
-                String ext      = (fmt == null || fmt.isEmpty()) ? getExtension(source.getName()) : fmt;
+                String ext      = (fmt == null || fmt.isEmpty())
+                        ? getExtension(source.getName()) : fmt;
 
-                String outName;
-                if (entry.totalPages > 1) {
-                    outName = baseName + "_p" + (entry.pageIndex + 1) + "." + ext;
-                } else {
-                    outName = baseName + "." + ext;
-                }
+                String outName = entry.totalPages > 1
+                        ? baseName + "_p" + (entry.pageIndex + 1) + "." + ext
+                        : baseName + "." + ext;
 
                 String prefix = "[" + (idx + 1) + "/" + total + "] "
                         + source.getName()
@@ -185,49 +189,43 @@ public class ConversionService {
     private byte[] convertFile(File source, String fmt, int pageIndex) throws Exception {
         BufferedImage img = loadFile(source, pageIndex);
         img = prepareForFormat(img, fmt);
-
-        return switch (fmt) {
-            case "jpg", "jpeg" -> encodeJpeg(img, 0.92f);
-            case "webp"        -> encodeWebp(img);
-            case "tiff",
-                 "bigtiff"     -> encodeTiff(img);
-            case "ico"         -> encodeIco(img);
-            case "pdf"         -> encodePdf(img);
-            case "avif"        -> encodeViaImageIO(img, "avif");
-            case "pcx"         -> encodeViaImageIO(img, "pcx");
-            case "ras", "sun"  -> encodeRas(img);
-            case "rgb"         -> encodeSgiRgb(img, false);
-            case "rgba"        -> encodeSgiRgb(img, true);
-            case "sgi"         -> encodeViaImageIO(img, "sgi");
-            case "xbm"         -> encodeXbm(img);
-            case "xpm"         -> encodeXpm(img);
-            default            -> encodeStandard(img, fmt);
-        };
+        return encodeToFormat(img, fmt);
     }
 
     private BufferedImage loadFile(File file, int pageIndex) throws Exception {
-        String name = file.getName().toLowerCase();
+        String name = file.getName().toLowerCase(Locale.ROOT);
+        String ext  = getExtension(name).toLowerCase(Locale.ROOT);
 
-        if (name.endsWith(".pdf"))  return loadPdf(file, pageIndex);
-        if (name.endsWith(".svg"))  return loadSvg(file);
-        if (name.endsWith(".ai"))   return loadAi(file);
-        if (name.endsWith(".avif")) return loadViaExternalTool(file, "avif");
-        if (name.endsWith(".bpg"))  return loadBpg(file);
-        if (name.endsWith(".dwg"))  return loadDwgPlaceholder(file);
-        if (name.endsWith(".dxf"))  return loadViaExternalTool(file, "dxf");
-        if (name.endsWith(".exr"))  return loadViaExternalTool(file, "exr");
-        if (name.endsWith(".heif") || name.endsWith(".heic")) return loadViaExternalTool(file, "heif");
-        if (name.endsWith(".mng"))  return loadMng(file);
-        if (name.endsWith(".pcx"))  return loadViaImageIO(file, "pcx");
-        if (name.endsWith(".ras") || name.endsWith(".sun")) return loadRas(file);
-        if (name.endsWith(".rgb"))  return loadRgbRgba(file);
-        if (name.endsWith(".rgba")) return loadRgbRgba(file);
-        if (name.endsWith(".xbm"))  return loadXbm(file);
-        if (name.endsWith(".xpm"))  return loadXpm(file);
+        if (ConversionValidator.READ_UNSUPPORTED.contains(ext)) {
+            throw new IOException("Формат " + ext.toUpperCase()
+                    + " не поддерживается: нет доступного декодера");
+        }
+
+        if (name.endsWith(".pdf")) return loadPdf(file, pageIndex);
+        if (name.endsWith(".svg")) return loadSvg(file);
+        if (name.endsWith(".ai"))  return loadAi(file);
+
+        if (FfmpegImageConverter.FFMPEG_PREFERRED_READ.contains(ext)) {
+            return FfmpegImageConverter.read(file);
+        }
+
+        if (name.endsWith(".ras") || name.endsWith(".sun"))  return loadRas(file);
+        if (name.endsWith(".rgb") || name.endsWith(".rgba")) return loadRgbRgba(file);
+        if (name.endsWith(".xbm")) return loadXbm(file);
+        if (name.endsWith(".xpm")) return loadXpm(file);
 
         BufferedImage img = ImageIO.read(file);
         if (img == null) {
-            throw new IOException("Невозможно прочитать файл: формат не поддерживается или файл поврежден — " + file.getName());
+            if (FfmpegLoader.isAvailable()) {
+                try {
+                    return FfmpegImageConverter.read(file);
+                } catch (Exception ffEx) {
+                    throw new IOException(
+                            "Невозможно прочитать файл ни через ImageIO, ни через FFmpeg: "
+                                    + file.getName() + " (" + ffEx.getMessage() + ")", ffEx);
+                }
+            }
+            throw new IOException("Невозможно прочитать файл: формат не поддерживается — " + file.getName());
         }
         return img;
     }
@@ -244,8 +242,7 @@ public class ConversionService {
         PNGTranscoder t = new PNGTranscoder();
         TranscoderInput input = new TranscoderInput(svgUri);
         ByteArrayOutputStream ostream = new ByteArrayOutputStream();
-        TranscoderOutput output = new TranscoderOutput(ostream);
-        t.transcode(input, output);
+        t.transcode(input, new TranscoderOutput(ostream));
         ostream.flush();
         return ImageIO.read(new ByteArrayInputStream(ostream.toByteArray()));
     }
@@ -257,159 +254,10 @@ public class ConversionService {
             try {
                 return loadPdf(file, 0);
             } catch (Exception pdfEx) {
-                throw new IOException("Не удалось загрузить AI файл ни как SVG, ни как PDF: " + file.getName());
+                throw new IOException(
+                        "Не удалось загрузить AI файл ни как SVG, ни как PDF: " + file.getName());
             }
         }
-    }
-
-    private BufferedImage loadBpg(File file) throws Exception {
-        BufferedImage img = ImageIO.read(file);
-        if (img == null) {
-            throw new UnsupportedOperationException(
-                    "BPG формат не поддерживается: нет плагина ImageIO для BPG. " +
-                            "Конвертируйте файл в PNG/JPEG сторонним инструментом.");
-        }
-        return img;
-    }
-
-    private BufferedImage loadDwgPlaceholder(File file) throws Exception {
-        BufferedImage img = ImageIO.read(file);
-        if (img != null) return img;
-        throw new UnsupportedOperationException(
-                "DWG — бинарный CAD формат; поддержка чтения недоступна без коммерческих библиотек. " +
-                        "Экспортируйте из AutoCAD в PNG/SVG.");
-    }
-
-    private BufferedImage loadViaExternalTool(File file, String formatHint) throws Exception {
-        BufferedImage img = ImageIO.read(file);
-        if (img != null) return img;
-
-        String magick = findImageMagick();
-        if (magick == null) {
-            throw new UnsupportedOperationException(
-                    formatHint.toUpperCase() + " требует ImageMagick (не найден в PATH). " +
-                            "Установите ImageMagick: https://imagemagick.org/script/download.php");
-        }
-
-        File tmpOut = File.createTempFile("anyconvert_", ".png");
-        try {
-            ProcessBuilder pb = new ProcessBuilder(
-                    magick,
-                    file.getAbsolutePath() + "[0]",
-                    tmpOut.getAbsolutePath()
-            );
-            pb.redirectErrorStream(true);
-            Process proc = pb.start();
-
-            String stderr;
-            try (InputStream is = proc.getInputStream()) {
-                stderr = new String(is.readAllBytes());
-            }
-
-            int exitCode = proc.waitFor();
-            if (exitCode != 0) {
-                throw new IOException("ImageMagick завершился с кодом " + exitCode +
-                        (stderr.isBlank() ? "" : ": " + stderr.trim()));
-            }
-
-            img = ImageIO.read(tmpOut);
-            if (img == null) {
-                throw new IOException("ImageMagick конвертировал файл, но результат нечитаем.");
-            }
-            return img;
-        } finally {
-            tmpOut.delete();
-        }
-    }
-
-    private String findImageMagick() {
-        for (String cmd : new String[]{"magick", "convert"}) {
-            try {
-                ProcessBuilder pb = new ProcessBuilder(cmd, "-version");
-                pb.redirectErrorStream(true);
-                Process p = pb.start();
-                p.getInputStream().transferTo(OutputStream.nullOutputStream());
-                if (p.waitFor() == 0) return cmd;
-            } catch (Exception ignored) {}
-        }
-        return null;
-    }
-
-    private BufferedImage loadMng(File file) throws Exception {
-        BufferedImage img = ImageIO.read(file);
-        if (img != null) return img;
-
-        byte[] data = Files.readAllBytes(file.toPath());
-
-        if (data.length < 8) {
-            throw new IOException("MNG файл слишком маленький.");
-        }
-
-        byte[] mngSig = {(byte)0x8A, 0x4D, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
-        for (int i = 0; i < 8; i++) {
-            if (data[i] != mngSig[i]) {
-                throw new IOException("Неверная сигнатура MNG файла.");
-            }
-        }
-
-        byte[] pngSig = {(byte)0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
-        int pngStart = -1;
-        outer:
-        for (int i = 8; i <= data.length - 8; i++) {
-            for (int j = 0; j < 8; j++) {
-                if (data[i + j] != pngSig[j]) continue outer;
-            }
-            pngStart = i;
-            break;
-        }
-
-        if (pngStart >= 0) {
-            byte[] iendTag = {0x49, 0x45, 0x4E, 0x44};
-            int pngEnd = -1;
-            for (int i = pngStart + 8; i <= data.length - 8; i++) {
-                if (data[i]   == iendTag[0] && data[i+1] == iendTag[1] &&
-                        data[i+2] == iendTag[2] && data[i+3] == iendTag[3]) {
-                    pngEnd = i + 8;
-                    break;
-                }
-            }
-            if (pngEnd < 0) pngEnd = data.length;
-
-            byte[] pngData = Arrays.copyOfRange(data, pngStart, pngEnd);
-            BufferedImage result = ImageIO.read(new ByteArrayInputStream(pngData));
-            if (result != null) return result;
-        }
-
-        String magick = findImageMagick();
-        if (magick != null) {
-            File tmpOut = File.createTempFile("anyconvert_mng_", ".png");
-            try {
-                ProcessBuilder pb = new ProcessBuilder(magick, file.getAbsolutePath() + "[0]", tmpOut.getAbsolutePath());
-                pb.redirectErrorStream(true);
-                Process proc = pb.start();
-                proc.getInputStream().transferTo(OutputStream.nullOutputStream());
-                int exitCode = proc.waitFor();
-                if (exitCode == 0) {
-                    BufferedImage result = ImageIO.read(tmpOut);
-                    if (result != null) return result;
-                }
-            } finally {
-                tmpOut.delete();
-            }
-        }
-
-        throw new UnsupportedOperationException(
-                "MNG файл не содержит читаемого кадра. " +
-                        "Конвертируйте в GIF/WebP сторонним инструментом (ffmpeg -i input.mng output.gif).");
-    }
-
-    private BufferedImage loadViaImageIO(File file, String formatHint) throws Exception {
-        BufferedImage img = ImageIO.read(file);
-        if (img == null) {
-            throw new IOException("ImageIO не смог прочитать " + formatHint.toUpperCase() +
-                    " файл. Убедитесь, что нужный плагин присутствует в classpath.");
-        }
-        return img;
     }
 
     private BufferedImage loadRas(File file) throws Exception {
@@ -418,23 +266,17 @@ public class ConversionService {
 
         try (DataInputStream dis = new DataInputStream(new BufferedInputStream(new FileInputStream(file)))) {
             int magic = dis.readInt();
-            if (magic != 0x59a66a95) {
-                throw new IOException("Неверная сигнатура Sun Raster файла.");
-            }
+            if (magic != 0x59a66a95) throw new IOException("Неверная сигнатура Sun Raster файла.");
             int width    = dis.readInt();
             int height   = dis.readInt();
             int depth    = dis.readInt();
-            dis.readInt();
-            dis.readInt();
-            dis.readInt();
+            dis.readInt(); dis.readInt(); dis.readInt();
             int maplength = dis.readInt();
-
             if (maplength > 0) dis.skipBytes(maplength);
 
             boolean hasAlpha = (depth == 32);
-            int imageType = hasAlpha ? BufferedImage.TYPE_INT_ARGB : BufferedImage.TYPE_INT_RGB;
-            BufferedImage result = new BufferedImage(width, height, imageType);
-
+            BufferedImage result = new BufferedImage(width, height,
+                    hasAlpha ? BufferedImage.TYPE_INT_ARGB : BufferedImage.TYPE_INT_RGB);
             int bytesPerPixel = depth / 8;
             int rowBytes = ((width * bytesPerPixel + 1) / 2) * 2;
             byte[] row = new byte[rowBytes];
@@ -447,16 +289,10 @@ public class ConversionService {
                     if (depth == 8) {
                         pixel = (row[off] & 0xFF) * 0x010101;
                     } else if (depth == 24) {
-                        int b = row[off]     & 0xFF;
-                        int g = row[off + 1] & 0xFF;
-                        int r = row[off + 2] & 0xFF;
-                        pixel = (r << 16) | (g << 8) | b;
+                        pixel = ((row[off+2] & 0xFF) << 16) | ((row[off+1] & 0xFF) << 8) | (row[off] & 0xFF);
                     } else if (depth == 32) {
-                        int b = row[off]     & 0xFF;
-                        int g = row[off + 1] & 0xFF;
-                        int r = row[off + 2] & 0xFF;
-                        int a = row[off + 3] & 0xFF;
-                        pixel = (a << 24) | (r << 16) | (g << 8) | b;
+                        pixel = ((row[off+3] & 0xFF) << 24) | ((row[off+2] & 0xFF) << 16)
+                                | ((row[off+1] & 0xFF) << 8) | (row[off] & 0xFF);
                     } else {
                         pixel = 0;
                     }
@@ -474,44 +310,32 @@ public class ConversionService {
         byte[] raw = Files.readAllBytes(file.toPath());
         ByteBuffer buf = ByteBuffer.wrap(raw).order(ByteOrder.BIG_ENDIAN);
 
-        if (raw.length >= 2) {
-            short magic = buf.getShort(0);
-            if (magic == 0x01DA) {
-                return loadSgiFromBytes(file, raw, buf);
-            }
+        if (raw.length >= 2 && buf.getShort(0) == 0x01DA) {
+            return loadSgiFromBytes(file, raw, buf);
         }
-
         return loadRawRgb(file, raw);
     }
 
     private BufferedImage loadSgiFromBytes(File file, byte[] raw, ByteBuffer buf) throws Exception {
-        int storage   = buf.get(2) & 0xFF;
-        int bpc       = buf.get(3) & 0xFF;
-        int xsize     = buf.getShort(6) & 0xFFFF;
-        int ysize     = buf.getShort(8) & 0xFFFF;
-        int zsize     = buf.getShort(10) & 0xFFFF;
+        int storage = buf.get(2) & 0xFF;
+        int bpc     = buf.get(3) & 0xFF;
+        int xsize   = buf.getShort(6)  & 0xFFFF;
+        int ysize   = buf.getShort(8)  & 0xFFFF;
+        int zsize   = buf.getShort(10) & 0xFFFF;
 
-        if (xsize <= 0 || ysize <= 0 || xsize > 65535 || ysize > 65535) {
-            throw new IOException("SGI: недопустимые размеры изображения (" + xsize + "x" + ysize + ").");
-        }
-        if (bpc != 1 && bpc != 2) {
-            throw new IOException("SGI: неподдерживаемый bpc=" + bpc + " (ожидается 1 или 2).");
-        }
+        if (xsize <= 0 || ysize <= 0) throw new IOException("SGI: недопустимые размеры.");
+        if (bpc != 1 && bpc != 2)     throw new IOException("SGI: неподдерживаемый bpc=" + bpc);
 
         boolean hasAlpha = zsize >= 4;
-        int imgType = hasAlpha ? BufferedImage.TYPE_INT_ARGB : BufferedImage.TYPE_INT_RGB;
-        BufferedImage result = new BufferedImage(xsize, ysize, imgType);
+        BufferedImage result = new BufferedImage(xsize, ysize,
+                hasAlpha ? BufferedImage.TYPE_INT_ARGB : BufferedImage.TYPE_INT_RGB);
 
         int channels = Math.min(zsize, 4);
         int[][] channelData = new int[channels][xsize * ysize];
 
-        if (storage == 0) {
-            decodeSgiVerbatim(raw, buf, xsize, ysize, channels, bpc, channelData);
-        } else if (storage == 1) {
-            decodeSgiRle(raw, buf, xsize, ysize, channels, bpc, channelData);
-        } else {
-            throw new IOException("SGI: неизвестный тип хранения storage=" + storage + ".");
-        }
+        if      (storage == 0) decodeSgiVerbatim(raw, buf, xsize, ysize, channels, bpc, channelData);
+        else if (storage == 1) decodeSgiRle(raw, buf, xsize, ysize, channels, bpc, channelData);
+        else throw new IOException("SGI: неизвестный тип хранения storage=" + storage);
 
         for (int y = 0; y < ysize; y++) {
             int srcY = ysize - 1 - y;
@@ -529,167 +353,57 @@ public class ConversionService {
     }
 
     private BufferedImage loadRawRgb(File file, byte[] raw) throws IOException {
-        String name = file.getName().toLowerCase();
-        boolean hasAlpha = name.endsWith(".rgba");
+        boolean hasAlpha = file.getName().toLowerCase(Locale.ROOT).endsWith(".rgba");
         int channels = hasAlpha ? 4 : 3;
+        if (raw.length == 0 || raw.length % channels != 0)
+            throw new IOException("Raw RGB: размер файла не кратен " + channels);
 
-        if (raw.length == 0 || raw.length % channels != 0) {
-            throw new IOException("Raw RGB: размер файла (" + raw.length +
-                    " байт) не кратен количеству каналов (" + channels + ").");
-        }
-
-        int totalPixels = raw.length / channels;
-        int side = (int) Math.round(Math.sqrt(totalPixels));
-
+        int totalPx = raw.length / channels;
+        int side = (int) Math.round(Math.sqrt(totalPx));
         int width = side, height = side;
+
         if ((long) width * height * channels != raw.length) {
             boolean found = false;
             for (int w = side; w >= 1; w--) {
                 if (raw.length % (w * channels) == 0) {
                     int h = raw.length / (w * channels);
-                    if (h >= 1) {
-                        width = w;
-                        height = h;
-                        found = true;
-                        break;
-                    }
+                    if (h >= 1) { width = w; height = h; found = true; break; }
                 }
             }
-            if (!found) {
-                throw new IOException("Raw RGB: не удалось определить размеры изображения " +
-                        "(" + raw.length + " байт, каналов: " + channels + ").");
-            }
+            if (!found) throw new IOException("Raw RGB: не удалось определить размеры.");
         }
 
-        int imgType = hasAlpha ? BufferedImage.TYPE_INT_ARGB : BufferedImage.TYPE_INT_RGB;
-        BufferedImage result = new BufferedImage(width, height, imgType);
-
+        BufferedImage result = new BufferedImage(width, height,
+                hasAlpha ? BufferedImage.TYPE_INT_ARGB : BufferedImage.TYPE_INT_RGB);
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
                 int off = (y * width + x) * channels;
-                int r = raw[off]     & 0xFF;
-                int g = raw[off + 1] & 0xFF;
-                int b = raw[off + 2] & 0xFF;
-                int a = hasAlpha ? (raw[off + 3] & 0xFF) : 255;
+                int r = raw[off] & 0xFF;
+                int g = raw[off+1] & 0xFF;
+                int b = raw[off+2] & 0xFF;
+                int a = hasAlpha ? (raw[off+3] & 0xFF) : 255;
                 result.setRGB(x, y, (a << 24) | (r << 16) | (g << 8) | b);
             }
         }
         return result;
     }
 
-    private BufferedImage loadSgiNative(File file) throws Exception {
-        BufferedImage via = ImageIO.read(file);
-        if (via != null) return via;
-
-        byte[] raw = Files.readAllBytes(file.toPath());
-        ByteBuffer buf = ByteBuffer.wrap(raw).order(ByteOrder.BIG_ENDIAN);
-
-        short magic = buf.getShort(0);
-        if (magic != 0x01DA) {
-            throw new IOException("Неверная сигнатура SGI файла (ожидалось 0x01DA).");
-        }
-
-        return loadSgiFromBytes(file, raw, buf);
-    }
-
-    private void decodeSgiVerbatim(byte[] raw, ByteBuffer buf,
-                                   int xsize, int ysize, int channels, int bpc,
-                                   int[][] out) throws IOException {
-        int offset = 512;
-        for (int ch = 0; ch < channels; ch++) {
-            for (int y = 0; y < ysize; y++) {
-                int rowIdx = y * xsize;
-                for (int x = 0; x < xsize; x++) {
-                    int pos = offset + ((ch * ysize + y) * xsize + x) * bpc;
-                    if (pos + bpc > raw.length) throw new IOException("SGI: неожиданный конец файла.");
-                    out[ch][rowIdx + x] = bpc == 1
-                            ? (raw[pos] & 0xFF)
-                            : ((buf.getShort(pos) & 0xFFFF) >> 8);
-                }
-            }
-        }
-    }
-
-    private void decodeSgiRle(byte[] raw, ByteBuffer buf,
-                              int xsize, int ysize, int channels, int bpc,
-                              int[][] out) throws IOException {
-        int numRows = ysize * channels;
-        int[] startTab = new int[numRows];
-        int[] lenTab   = new int[numRows];
-
-        for (int i = 0; i < numRows; i++) startTab[i] = buf.getInt(512 + i * 4);
-        for (int i = 0; i < numRows; i++) lenTab[i]   = buf.getInt(512 + numRows * 4 + i * 4);
-
-        for (int ch = 0; ch < channels; ch++) {
-            for (int y = 0; y < ysize; y++) {
-                int tableIdx = ch * ysize + y;
-                int start    = startTab[tableIdx];
-                int len      = lenTab[tableIdx];
-
-                if (start < 0 || start + len > raw.length) {
-                    throw new IOException("SGI RLE: указатель строки вне файла.");
-                }
-
-                int[] row = decodeSgiRleRow(raw, start, len, xsize, bpc);
-                int rowIdx = y * xsize;
-                System.arraycopy(row, 0, out[ch], rowIdx, xsize);
-            }
-        }
-    }
-
-    private int[] decodeSgiRleRow(byte[] raw, int start, int len, int xsize, int bpc)
-            throws IOException {
-        int[] out = new int[xsize];
-        int pos = start;
-        int end = start + len;
-        int x = 0;
-
-        while (pos < end && x < xsize) {
-            int pixel = bpc == 1 ? (raw[pos++] & 0xFF)
-                    : ((ByteBuffer.wrap(raw, pos, 2).order(ByteOrder.BIG_ENDIAN).getShort() & 0xFFFF) >> 8);
-            if (bpc == 2) pos += 2;
-
-            int count = pixel & 0x7F;
-            if (count == 0) break;
-
-            if ((pixel & 0x80) != 0) {
-                for (int i = 0; i < count && x < xsize; i++) {
-                    int val = bpc == 1 ? (raw[pos++] & 0xFF)
-                            : ((ByteBuffer.wrap(raw, pos, 2).order(ByteOrder.BIG_ENDIAN).getShort() & 0xFFFF) >> 8);
-                    if (bpc == 2) pos += 2;
-                    out[x++] = val;
-                }
-            } else {
-                int val = bpc == 1 ? (raw[pos++] & 0xFF)
-                        : ((ByteBuffer.wrap(raw, pos, 2).order(ByteOrder.BIG_ENDIAN).getShort() & 0xFFFF) >> 8);
-                if (bpc == 2) pos += 2;
-                for (int i = 0; i < count && x < xsize; i++) {
-                    out[x++] = val;
-                }
-            }
-        }
-        return out;
-    }
-
     private BufferedImage loadXbm(File file) throws Exception {
-        List<String> lines;
+        List<String> lines = new ArrayList<>();
         try (BufferedReader br = new BufferedReader(new FileReader(file))) {
-            lines = new ArrayList<>();
             String line;
             while ((line = br.readLine()) != null) lines.add(line);
         }
-
         int width = -1, height = -1;
         List<Integer> hexBytes = new ArrayList<>();
         boolean inArray = false;
 
-        for (String raw : lines) {
-            String line = raw.trim();
-
+        for (String rawLine : lines) {
+            String line = rawLine.trim();
             if (line.startsWith("#define")) {
                 String[] parts = line.split("\\s+");
                 if (parts.length >= 3) {
-                    String key = parts[1].toLowerCase();
+                    String key = parts[1].toLowerCase(Locale.ROOT);
                     try {
                         int val = Integer.parseInt(parts[2]);
                         if (key.endsWith("_width"))  width  = val;
@@ -698,37 +412,23 @@ public class ConversionService {
                 }
                 continue;
             }
-
-            if (line.contains("{")) {
-                inArray = true;
-                line = line.substring(line.indexOf('{') + 1);
-            }
-
+            if (line.contains("{")) { inArray = true; line = line.substring(line.indexOf('{') + 1); }
             if (!inArray) continue;
-
-            boolean endOfArray = line.contains("}");
-            if (endOfArray) line = line.substring(0, line.indexOf('}'));
-
-            String[] tokens = line.split("[,\\s]+");
-            for (String tok : tokens) {
+            boolean end = line.contains("}");
+            if (end) line = line.substring(0, line.indexOf('}'));
+            for (String tok : line.split("[,\\s]+")) {
                 tok = tok.trim();
                 if (tok.isEmpty()) continue;
-                try {
-                    hexBytes.add(Integer.decode(tok));
-                } catch (NumberFormatException ignored) {}
+                try { hexBytes.add(Integer.decode(tok)); } catch (NumberFormatException ignored) {}
             }
-
-            if (endOfArray) break;
+            if (end) break;
         }
 
-        if (width <= 0 || height <= 0)
-            throw new IOException("XBM: не удалось определить размер (width=" + width + " height=" + height + ").");
-        if (hexBytes.isEmpty())
-            throw new IOException("XBM: данные пикселей не найдены.");
+        if (width <= 0 || height <= 0) throw new IOException("XBM: не удалось определить размер.");
+        if (hexBytes.isEmpty()) throw new IOException("XBM: данные пикселей не найдены.");
 
         BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
         int bytesPerRow = (width + 7) / 8;
-
         for (int y = 0; y < height; y++) {
             for (int b = 0; b < bytesPerRow; b++) {
                 int tokenIdx = y * bytesPerRow + b;
@@ -737,8 +437,7 @@ public class ConversionService {
                 for (int bit = 0; bit < 8; bit++) {
                     int x = b * 8 + bit;
                     if (x >= width) break;
-                    int color = ((byteVal >> bit) & 1) == 1 ? 0xFF000000 : 0xFFFFFFFF;
-                    img.setRGB(x, y, color);
+                    img.setRGB(x, y, ((byteVal >> bit) & 1) == 1 ? 0xFF000000 : 0xFFFFFFFF);
                 }
             }
         }
@@ -751,11 +450,9 @@ public class ConversionService {
             String line;
             while ((line = br.readLine()) != null) lines.add(line);
         }
-
         List<String> data = new ArrayList<>();
         for (String line : lines) {
-            int q1 = line.indexOf('"');
-            int q2 = line.lastIndexOf('"');
+            int q1 = line.indexOf('"'), q2 = line.lastIndexOf('"');
             if (q1 >= 0 && q2 > q1) data.add(line.substring(q1 + 1, q2));
         }
         if (data.isEmpty()) throw new IOException("XPM: данные не найдены.");
@@ -789,33 +486,36 @@ public class ConversionService {
             String row = data.get(1 + ncolors + y);
             for (int x = 0; x < width; x++) {
                 String key = row.substring(x * cpp, (x + 1) * cpp);
-                int argb = colorMap.getOrDefault(key, 0xFF000000);
-                img.setRGB(x, y, argb);
+                img.setRGB(x, y, colorMap.getOrDefault(key, 0xFF000000));
             }
         }
         return img;
     }
 
-    private int parseXpmColor(String hex) {
-        try {
-            if (hex.length() == 7) return 0xFF000000 | Integer.parseInt(hex.substring(1), 16);
-            if (hex.length() == 9) return (int) Long.parseLong(hex.substring(1), 16);
-        } catch (NumberFormatException ignored) {}
-        return 0xFF000000;
-    }
+    private byte[] encodeToFormat(BufferedImage img, String fmt) throws Exception {
+        if (FfmpegImageConverter.FFMPEG_PREFERRED_WRITE.contains(fmt)) {
+            if (FfmpegLoader.isAvailable()) {
+                return FfmpegImageConverter.encode(img, fmt);
+            }
+            throw new IOException("FFmpeg недоступен для кодирования формата: " + fmt.toUpperCase());
+        }
 
-    private int namedColor(String name) {
-        return switch (name.toLowerCase()) {
-            case "white"        -> 0xFFFFFFFF;
-            case "black"        -> 0xFF000000;
-            case "red"          -> 0xFFFF0000;
-            case "green"        -> 0xFF00FF00;
-            case "blue"         -> 0xFF0000FF;
-            case "yellow"       -> 0xFFFFFF00;
-            case "cyan"         -> 0xFF00FFFF;
-            case "magenta"      -> 0xFFFF00FF;
-            case "gray", "grey" -> 0xFF808080;
-            default             -> 0xFF000000;
+        return switch (fmt) {
+            case "jpg", "jpeg"      -> encodeJpeg(img, 0.92f);
+            case "heic"             -> encodeHeicFallback(img);
+            case "webp"             -> encodeWebp(img);
+            case "tiff", "bigtiff"  -> encodeTiff(img);
+            case "ico"              -> encodeIco(img);
+            case "pdf"              -> encodePdf(img);
+            case "pcx"              -> encodeViaImageIO(img, "pcx");
+            case "ras", "sun"       -> encodeRas(img);
+            case "rgb"              -> encodeSgiRgb(img, false);
+            case "rgba"             -> encodeSgiRgb(img, true);
+            case "sgi"              -> encodeViaImageIO(img, "sgi");
+            case "xbm"              -> encodeXbm(img);
+            case "xpm"              -> encodeXpm(img);
+            case "svg"              -> encodeSvg(img);
+            default                 -> encodeStandard(img, fmt);
         };
     }
 
@@ -824,21 +524,38 @@ public class ConversionService {
         if (type == BufferedImage.TYPE_CUSTOM || type == 0) {
             src = src.getColorModel().hasAlpha() ? toARGB(src) : toRGB(src);
         }
-
+        if (ConversionValidator.NO_ALPHA_FORMATS.contains(fmt)) {
+            return src.getColorModel().hasAlpha() ? flattenAlpha(src, java.awt.Color.WHITE) : toRGB(src);
+        }
         return switch (fmt) {
-            case "jpg", "jpeg", "bmp", "pdf", "webp",
-                 "ras", "sun", "rgb", "pcx", "xbm"
-                    -> src.getColorModel().hasAlpha() ? flattenAlpha(src, Color.WHITE) : toRGB(src);
             case "rgba" -> toARGB(src);
             case "ico"  -> scaleToIcoSize(src);
             default     -> src;
         };
     }
 
+    private byte[] encodeHeicFallback(BufferedImage img) throws Exception {
+        if (FfmpegLoader.isAvailable()) {
+            try {
+                return FfmpegImageConverter.encode(img, "heic");
+            } catch (Exception ignored) {}
+        }
+        return encodeJpeg(img, 0.95f);
+    }
+
+
     private byte[] encodeStandard(BufferedImage img, String fmt) throws IOException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        boolean ok = ImageIO.write(img, fmt, baos);
-        if (!ok) throw new IOException("ImageIO не поддерживает запись формата: " + fmt);
+        if (!ImageIO.write(img, fmt, baos)) {
+            if (FfmpegLoader.isAvailable()) {
+                try {
+                    return FfmpegImageConverter.encode(img, fmt);
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+            }
+            throw new IOException("ImageIO не поддерживает запись формата: " + fmt);
+        }
         return baos.toByteArray();
     }
 
@@ -863,7 +580,16 @@ public class ConversionService {
 
     private byte[] encodeWebp(BufferedImage img) throws IOException {
         Iterator<ImageWriter> it = ImageIO.getImageWritersByFormatName("webp");
-        if (!it.hasNext()) throw new IOException("WEBP writer не найден");
+        if (!it.hasNext()) {
+            if (FfmpegLoader.isAvailable()) {
+                try {
+                    return FfmpegImageConverter.encode(img, "webp");
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+            }
+            throw new IOException("WEBP writer не найден");
+        }
         ImageWriter w = it.next();
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         try (MemoryCacheImageOutputStream ios = new MemoryCacheImageOutputStream(baos)) {
@@ -930,7 +656,6 @@ public class ConversionService {
 
         ByteArrayOutputStream buf = new ByteArrayOutputStream(jpegBytes.length + 2048);
         writePdf(buf, "%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n");
-
         int off1 = buf.size(); writePdf(buf, "1 0 obj\n<</Type /Catalog /Pages 2 0 R>>\nendobj\n");
         int off2 = buf.size(); writePdf(buf, "2 0 obj\n<</Type /Pages /Kids [3 0 R] /Count 1>>\nendobj\n");
         int off3 = buf.size(); writePdf(buf, String.format(
@@ -942,9 +667,8 @@ public class ConversionService {
         writePdf(buf, "\nendstream\nendobj\n");
         int off5 = buf.size();
         writePdf(buf, String.format(
-                "5 0 obj\n<</Type /XObject /Subtype /Image"
-                        + " /Width %d /Height %d /ColorSpace /DeviceRGB"
-                        + " /BitsPerComponent 8 /Filter /DCTDecode /Length %d>>\nstream\n",
+                "5 0 obj\n<</Type /XObject /Subtype /Image /Width %d /Height %d"
+                        + " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length %d>>\nstream\n",
                 imgW, imgH, jpegBytes.length));
         buf.write(jpegBytes);
         writePdf(buf, "\nendstream\nendobj\n");
@@ -962,23 +686,15 @@ public class ConversionService {
     }
 
     private byte[] encodeRas(BufferedImage img) throws IOException {
-        int width        = img.getWidth();
-        int height       = img.getHeight();
-        int bytesPerPixel = 3;
-        int rowBytes     = ((width * bytesPerPixel + 1) / 2) * 2;
-        int imageLength  = rowBytes * height;
+        int width = img.getWidth(), height = img.getHeight();
+        int rowBytes = ((width * 3 + 1) / 2) * 2;
+        int imageLength = rowBytes * height;
 
         ByteArrayOutputStream baos = new ByteArrayOutputStream(imageLength + 32);
         DataOutputStream dos = new DataOutputStream(baos);
-
         dos.writeInt(0x59a66a95);
-        dos.writeInt(width);
-        dos.writeInt(height);
-        dos.writeInt(24);
-        dos.writeInt(imageLength);
-        dos.writeInt(1);
-        dos.writeInt(0);
-        dos.writeInt(0);
+        dos.writeInt(width); dos.writeInt(height); dos.writeInt(24);
+        dos.writeInt(imageLength); dos.writeInt(1); dos.writeInt(0); dos.writeInt(0);
 
         byte[] row = new byte[rowBytes];
         for (int y = 0; y < height; y++) {
@@ -986,9 +702,9 @@ public class ConversionService {
             for (int x = 0; x < width; x++) {
                 int rgb = img.getRGB(x, y);
                 int off = x * 3;
-                row[off]     = (byte) (rgb         & 0xFF);
-                row[off + 1] = (byte) ((rgb >> 8)  & 0xFF);
-                row[off + 2] = (byte) ((rgb >> 16) & 0xFF);
+                row[off]   = (byte) (rgb         & 0xFF);
+                row[off+1] = (byte) ((rgb >>  8)  & 0xFF);
+                row[off+2] = (byte) ((rgb >> 16)  & 0xFF);
             }
             dos.write(row);
         }
@@ -1011,8 +727,7 @@ public class ConversionService {
     }
 
     private byte[] encodeXbm(BufferedImage img) throws IOException {
-        int width  = img.getWidth();
-        int height = img.getHeight();
+        int width = img.getWidth(), height = img.getHeight();
         BufferedImage gray = new BufferedImage(width, height, BufferedImage.TYPE_BYTE_GRAY);
         Graphics2D g = gray.createGraphics();
         g.drawImage(img, 0, 0, null);
@@ -1030,10 +745,7 @@ public class ConversionService {
                 int byteVal = 0;
                 for (int bit = 0; bit < 8; bit++) {
                     int x = b * 8 + bit;
-                    if (x < width) {
-                        int lum = gray.getRGB(x, y) & 0xFF;
-                        if (lum < 128) byteVal |= (1 << bit);
-                    }
+                    if (x < width && (gray.getRGB(x, y) & 0xFF) < 128) byteVal |= (1 << bit);
                 }
                 if (!first) sb.append(", ");
                 sb.append(String.format("0x%02x", byteVal));
@@ -1046,9 +758,7 @@ public class ConversionService {
     }
 
     private byte[] encodeXpm(BufferedImage img) throws IOException {
-        int width  = img.getWidth();
-        int height = img.getHeight();
-
+        int width = img.getWidth(), height = img.getHeight();
         Map<Integer, String> colorIndex = new LinkedHashMap<>();
         int colorCount = 0;
         int[][] pixels = new int[height][width];
@@ -1069,26 +779,22 @@ public class ConversionService {
             }
 
         StringBuilder sb = new StringBuilder();
-        sb.append("/* XPM */\n");
-        sb.append("static char *image[] = {\n");
+        sb.append("/* XPM */\nstatic char *image[] = {\n");
         sb.append("/* columns rows colors chars-per-pixel */\n");
         sb.append("\"").append(width).append(" ").append(height).append(" ")
                 .append(colorIndex.size()).append(" ").append(cpp).append("\",\n");
-
         for (Map.Entry<Integer, String> e : colorIndex.entrySet()) {
             int argb = e.getKey();
-            String key = e.getValue();
             int a = (argb >>> 24) & 0xFF;
             if (a == 0) {
-                sb.append("\"").append(key).append("\tc None\",\n");
+                sb.append("\"").append(e.getValue()).append("\tc None\",\n");
             } else {
-                sb.append("\"").append(key).append("\tc #")
+                sb.append("\"").append(e.getValue()).append("\tc #")
                         .append(String.format("%02X%02X%02X",
                                 (argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF))
                         .append("\",\n");
             }
         }
-
         for (int y = 0; y < height; y++) {
             sb.append("\"");
             for (int x = 0; x < width; x++) sb.append(colorIndex.get(pixels[y][x]));
@@ -1098,6 +804,111 @@ public class ConversionService {
         }
         sb.append("};\n");
         return sb.toString().getBytes("UTF-8");
+    }
+
+    /** Минимальный SVG-экспорт (растр → встроенный base64 PNG в SVG). */
+    private byte[] encodeSvg(BufferedImage img) throws IOException {
+        ByteArrayOutputStream pngBuf = new ByteArrayOutputStream();
+        ImageIO.write(img, "png", pngBuf);
+        String b64 = Base64.getEncoder().encodeToString(pngBuf.toByteArray());
+        String svg = String.format(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                        + "<svg xmlns=\"http://www.w3.org/2000/svg\""
+                        + " xmlns:xlink=\"http://www.w3.org/1999/xlink\""
+                        + " width=\"%d\" height=\"%d\">\n"
+                        + "  <image width=\"%d\" height=\"%d\""
+                        + " xlink:href=\"data:image/png;base64,%s\"/>\n"
+                        + "</svg>\n",
+                img.getWidth(), img.getHeight(),
+                img.getWidth(), img.getHeight(), b64);
+        return svg.getBytes("UTF-8");
+    }
+
+    private void decodeSgiVerbatim(byte[] raw, ByteBuffer buf, int xsize, int ysize,
+                                   int channels, int bpc, int[][] out) throws IOException {
+        int offset = 512;
+        for (int ch = 0; ch < channels; ch++) {
+            for (int y = 0; y < ysize; y++) {
+                int rowIdx = y * xsize;
+                for (int x = 0; x < xsize; x++) {
+                    int pos = offset + ((ch * ysize + y) * xsize + x) * bpc;
+                    if (pos + bpc > raw.length) throw new IOException("SGI: неожиданный конец файла.");
+                    out[ch][rowIdx + x] = bpc == 1 ? (raw[pos] & 0xFF)
+                            : ((buf.getShort(pos) & 0xFFFF) >> 8);
+                }
+            }
+        }
+    }
+
+    private void decodeSgiRle(byte[] raw, ByteBuffer buf, int xsize, int ysize,
+                              int channels, int bpc, int[][] out) throws IOException {
+        int numRows = ysize * channels;
+        int[] startTab = new int[numRows];
+        int[] lenTab   = new int[numRows];
+        for (int i = 0; i < numRows; i++) startTab[i] = buf.getInt(512 + i * 4);
+        for (int i = 0; i < numRows; i++) lenTab[i]   = buf.getInt(512 + numRows * 4 + i * 4);
+
+        for (int ch = 0; ch < channels; ch++) {
+            for (int y = 0; y < ysize; y++) {
+                int tableIdx = ch * ysize + y;
+                int start = startTab[tableIdx];
+                int len   = lenTab[tableIdx];
+                if (start < 0 || start + len > raw.length)
+                    throw new IOException("SGI RLE: указатель строки вне файла.");
+                int[] row = decodeSgiRleRow(raw, start, len, xsize, bpc);
+                System.arraycopy(row, 0, out[ch], y * xsize, xsize);
+            }
+        }
+    }
+
+    private int[] decodeSgiRleRow(byte[] raw, int start, int len, int xsize, int bpc)
+            throws IOException {
+        int[] out = new int[xsize];
+        int pos = start, end = start + len, x = 0;
+        while (pos < end && x < xsize) {
+            int pixel = bpc == 1 ? (raw[pos++] & 0xFF)
+                    : ((ByteBuffer.wrap(raw, pos, 2).order(ByteOrder.BIG_ENDIAN).getShort() & 0xFFFF) >> 8);
+            if (bpc == 2) pos += 2;
+            int count = pixel & 0x7F;
+            if (count == 0) break;
+            if ((pixel & 0x80) != 0) {
+                for (int i = 0; i < count && x < xsize; i++) {
+                    int val = bpc == 1 ? (raw[pos++] & 0xFF)
+                            : ((ByteBuffer.wrap(raw, pos, 2).order(ByteOrder.BIG_ENDIAN).getShort() & 0xFFFF) >> 8);
+                    if (bpc == 2) pos += 2;
+                    out[x++] = val;
+                }
+            } else {
+                int val = bpc == 1 ? (raw[pos++] & 0xFF)
+                        : ((ByteBuffer.wrap(raw, pos, 2).order(ByteOrder.BIG_ENDIAN).getShort() & 0xFFFF) >> 8);
+                if (bpc == 2) pos += 2;
+                for (int i = 0; i < count && x < xsize; i++) out[x++] = val;
+            }
+        }
+        return out;
+    }
+
+    private int parseXpmColor(String hex) {
+        try {
+            if (hex.length() == 7) return 0xFF000000 | Integer.parseInt(hex.substring(1), 16);
+            if (hex.length() == 9) return (int) Long.parseLong(hex.substring(1), 16);
+        } catch (NumberFormatException ignored) {}
+        return 0xFF000000;
+    }
+
+    private int namedColor(String name) {
+        return switch (name.toLowerCase(Locale.ROOT)) {
+            case "white"        -> 0xFFFFFFFF;
+            case "black"        -> 0xFF000000;
+            case "red"          -> 0xFFFF0000;
+            case "green"        -> 0xFF00FF00;
+            case "blue"         -> 0xFF0000FF;
+            case "yellow"       -> 0xFFFFFF00;
+            case "cyan"         -> 0xFF00FFFF;
+            case "magenta"      -> 0xFFFF00FF;
+            case "gray", "grey" -> 0xFF808080;
+            default             -> 0xFF000000;
+        };
     }
 
     private String encodeXpmCharN(int idx, int cpp) {

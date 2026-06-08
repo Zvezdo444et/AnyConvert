@@ -45,6 +45,7 @@
         <twelvemonkeys.version>3.12.0</twelvemonkeys.version>
         <batik.version>1.18</batik.version>
         <commons-io.version>2.18.0</commons-io.version>
+        <javacv.version>1.5.10</javacv.version>
     </properties>
 
     <dependencyManagement>
@@ -227,6 +228,16 @@
             <groupId>commons-io</groupId>
             <artifactId>commons-io</artifactId>
             <version>${commons-io.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.bytedeco</groupId>
+            <artifactId>javacv</artifactId>
+            <version>${javacv.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.bytedeco</groupId>
+            <artifactId>ffmpeg-platform</artifactId>
+            <version>6.1.1-${javacv.version}</version>
         </dependency>
 
         <dependency>

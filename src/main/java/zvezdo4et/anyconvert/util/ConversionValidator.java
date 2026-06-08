@@ -6,11 +6,19 @@ import java.util.Set;
 
 public class ConversionValidator {
 
-    private static final Set<String> GROUP_SOURCES = Set.of(
-            "dds", "gif", "ico", "pam", "png", "psd", "sgi", "svg", "tga", "tiff"
+    // Форматы, которые нельзя читать
+    public static final Set<String> READ_UNSUPPORTED = Set.of(
+            "dwg", "dxf",
+            "bpg",
+            "heif"
     );
-    private static final Set<String> GROUP_TARGETS = Set.of(
-            "pbm", "pfm", "pgm", "pnm", "ppm"
+
+    // Форматы без поддержки альфа-канала
+    public static final Set<String> NO_ALPHA_FORMATS = Set.of(
+            "jpg", "jpeg", "bmp", "pdf", "webp",
+            "ras", "sun", "rgb", "pcx", "xbm",
+            "gif", "pgm", "pbm", "ppm", "pnm", "pam", "pfm",
+            "hdr", "mng"
     );
 
     public static final List<String> ALL_FORMATS = Arrays.asList(
@@ -41,15 +49,20 @@ public class ConversionValidator {
     public static final List<String> ACCEPT_FORMATS = Arrays.asList(
             "AVIF",
             "BMP",
+            "EXR",
             "GIF",
+            "HDR",
+            "HEIC",
             "ICO",
             "JPEG", "JPG",
-            "PAM", "PBM", "PCT", "PFM", "PGM",
+            "MNG",
+            "PAM", "PBM", "PCT", "PDF", "PFM", "PGM",
             "PCX",
             "PNG", "PNM", "PPM", "PSB", "PSD",
             "PICT",
             "RAS", "RGB", "RGBA",
-            "SGI",
+            "SGI", "SUN",
+            "SVG",
             "TGA", "TIFF", "BIGTIFF",
             "WEBP",
             "XBM", "XPM"
@@ -64,14 +77,12 @@ public class ConversionValidator {
         String s = source.toLowerCase();
         String t = target.toLowerCase();
 
+        if (READ_UNSUPPORTED.contains(s)) return false;
+
         if (s.equals("pbm") && t.equals("pict")) return false;
         if (s.equals("pbm") && t.equals("tga"))  return false;
         if (s.equals("gif") && t.equals("pam"))  return false;
         if (s.equals("pbm") && t.equals("pct"))  return false;
-
-        if (GROUP_SOURCES.contains(s) && GROUP_TARGETS.contains(t)) {
-            return s.equals("gif") && t.equals("pnm");
-        }
 
         return true;
     }

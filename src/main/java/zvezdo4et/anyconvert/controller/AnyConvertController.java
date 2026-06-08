@@ -73,7 +73,6 @@ public class AnyConvertController {
         setupSearchableCombo(sourceFormatCombo, ConversionValidator.ALL_FORMATS);
         setupSearchableCombo(targetFormatCombo, ConversionValidator.getSupportedTargets());
 
-        // ── DEFAULT OUTPUT FORMAT = PNG ────────────────────────────────────────
         targetFormatCombo.setValue("PNG");
 
         btnSelect.disableProperty().bind(isProcessing);
