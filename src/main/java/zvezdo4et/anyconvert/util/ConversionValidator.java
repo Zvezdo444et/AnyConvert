@@ -15,10 +15,10 @@ public class ConversionValidator {
 
     // Форматы без поддержки альфа-канала
     public static final Set<String> NO_ALPHA_FORMATS = Set.of(
-            "jpg", "jpeg", "bmp", "pdf", "webp",
+            "jpg", "jpeg", "jpe", "jps", "jfif", "bmp", "pdf",
             "ras", "sun", "rgb", "pcx", "xbm",
             "gif", "pgm", "pbm", "ppm", "pnm", "pam", "pfm",
-            "hdr", "mng"
+            "hdr", "mng", "jp2", "dds", "xwd", "tga"
     );
 
     public static final List<String> ALL_FORMATS = Arrays.asList(
@@ -34,11 +34,13 @@ public class ConversionValidator {
             "HDR",
             "HEIC", "HEIF",
             "ICO",
+            "JFIF",
             "JP2", "JPE", "JPEG", "JPG", "JPS",
             "MNG",
             "PAM", "PBM", "PCT", "PDF", "PFM", "PGM",
             "PCX",
-            "PNG", "PNM", "PPM", "PSB", "PSD", "PNTG", "PICT",
+            "PICT", "PNTG",
+            "PNG", "PNM", "PPM", "PSB", "PSD",
             "RAS", "RGB", "RGBA",
             "SGI", "SUN", "SVG",
             "TGA", "TIFF", "BIGTIFF",
@@ -46,26 +48,29 @@ public class ConversionValidator {
             "XBM", "XPM", "XWD"
     );
 
+    // Все форматы, в которые можно конвертировать
     public static final List<String> ACCEPT_FORMATS = Arrays.asList(
+            "AI",
             "AVIF",
             "BMP",
+            "DDS",
             "EXR",
             "GIF",
             "HDR",
             "HEIC",
             "ICO",
-            "JPEG", "JPG",
+            "JFIF",
+            "JP2", "JPE", "JPEG", "JPG", "JPS",
             "MNG",
             "PAM", "PBM", "PCT", "PDF", "PFM", "PGM",
             "PCX",
+            "PICT", "PNTG",
             "PNG", "PNM", "PPM", "PSB", "PSD",
-            "PICT",
             "RAS", "RGB", "RGBA",
-            "SGI", "SUN",
-            "SVG",
+            "SGI", "SUN", "SVG",
             "TGA", "TIFF", "BIGTIFF",
-            "WEBP",
-            "XBM", "XPM"
+            "WBMP", "WEBP",
+            "XBM", "XPM", "XWD"
     );
 
     public static List<String> getSupportedTargets() {

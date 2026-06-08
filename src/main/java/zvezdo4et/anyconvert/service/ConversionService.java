@@ -390,7 +390,7 @@ public class ConversionService {
 
     private BufferedImage loadXbm(File file) throws Exception {
         List<String> lines = new ArrayList<>();
-        try (BufferedReader br = new BufferedReader(new FileReader(file))) {
+        try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(file))) {
             String line;
             while ((line = br.readLine()) != null) lines.add(line);
         }
@@ -446,7 +446,7 @@ public class ConversionService {
 
     private BufferedImage loadXpm(File file) throws Exception {
         List<String> lines = new ArrayList<>();
-        try (BufferedReader br = new BufferedReader(new FileReader(file))) {
+        try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(file))) {
             String line;
             while ((line = br.readLine()) != null) lines.add(line);
         }
@@ -467,9 +467,13 @@ public class ConversionService {
         for (int i = 1; i <= ncolors && i < data.size(); i++) {
             String entry = data.get(i);
             String key   = entry.substring(0, cpp);
-            int ci = entry.indexOf(" c ");
+            int ci = -1;
+            for (String marker : new String[]{" c ", "\tc ", " c\t", "\tc\t"}) {
+                int idx = entry.indexOf(marker);
+                if (idx >= 0) { ci = idx + marker.length() - 1; break; }
+            }
             if (ci < 0) { colorMap.put(key, 0xFF000000); continue; }
-            String colorStr = entry.substring(ci + 3).trim().split("\\s+")[0];
+            String colorStr = entry.substring(ci).trim().split("\\s+")[0];
             int argb;
             if (colorStr.startsWith("#")) {
                 argb = parseXpmColor(colorStr);
@@ -501,10 +505,11 @@ public class ConversionService {
         }
 
         return switch (fmt) {
-            case "jpg", "jpeg"      -> encodeJpeg(img, 0.92f);
+            case "jpg", "jpeg", "jpe", "jps" -> encodeJpeg(img, 0.92f);
             case "heic"             -> encodeHeicFallback(img);
             case "webp"             -> encodeWebp(img);
-            case "tiff", "bigtiff"  -> encodeTiff(img);
+            case "tiff"             -> encodeTiff(img);
+            case "bigtiff"          -> encodeBigTiff(img);
             case "ico"              -> encodeIco(img);
             case "pdf"              -> encodePdf(img);
             case "pcx"              -> encodeViaImageIO(img, "pcx");
@@ -513,8 +518,23 @@ public class ConversionService {
             case "rgba"             -> encodeSgiRgb(img, true);
             case "sgi"              -> encodeViaImageIO(img, "sgi");
             case "xbm"              -> encodeXbm(img);
-            case "xpm"              -> encodeXpm(img);
+            case "xpm"              -> encodeXpm(toARGB(img));
             case "svg"              -> encodeSvg(img);
+            case "jp2"              -> encodeJp2(img);
+            case "tga"              -> encodeViaImageIOOrFfmpeg(img, "tga");
+            case "psd", "psb"       -> encodeViaImageIOOrFfmpeg(img, "psd");
+            case "dds"              -> encodeDds(img);
+            case "xwd"              -> encodeViaImageIOOrFfmpeg(img, "xwd");
+            case "pict", "pct", "pntg" -> encodeViaImageIOOrFfmpeg(img, "pict");
+            case "gif"              -> encodeViaImageIO(img, "gif");
+            case "bmp"              -> encodeViaImageIO(img, "bmp");
+            case "png"              -> encodeViaImageIO(img, "png");
+            case "pnm", "ppm", "pgm", "pam", "pfm"
+                    -> encodeViaImageIOOrFfmpeg(img, fmt);
+            case "pbm"              -> encodePbm(img);
+            case "jfif"             -> encodeJpeg(img, 0.92f);
+            case "ai"               -> encodeAi(img);
+            case "wbmp"             -> encodeViaImageIO(img, "wbmp");
             default                 -> encodeStandard(img, fmt);
         };
     }
@@ -530,8 +550,89 @@ public class ConversionService {
         return switch (fmt) {
             case "rgba" -> toARGB(src);
             case "ico"  -> scaleToIcoSize(src);
+            case "xpm"  -> toARGB(src);
             default     -> src;
         };
+    }
+
+    private byte[] encodeBigTiff(BufferedImage img) throws IOException {
+        Iterator<ImageWriter> it = ImageIO.getImageWritersByFormatName("bigtiff");
+        if (!it.hasNext()) it = ImageIO.getImageWritersByFormatName("BigTIFF");
+        if (it.hasNext()) {
+            ImageWriter w = it.next();
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            try (MemoryCacheImageOutputStream ios = new MemoryCacheImageOutputStream(baos)) {
+                w.setOutput(ios);
+                w.write(img);
+            } finally { w.dispose(); }
+            if (baos.size() > 0) return baos.toByteArray();
+        }
+        return encodeTiff(img);
+    }
+
+    private byte[] encodePbm(BufferedImage img) throws IOException {
+        int w = img.getWidth(), h = img.getHeight();
+        BufferedImage gray = new BufferedImage(w, h, BufferedImage.TYPE_BYTE_GRAY);
+        Graphics2D g = gray.createGraphics();
+        g.drawImage(img, 0, 0, null);
+        g.dispose();
+        StringBuilder sb = new StringBuilder();
+        sb.append("P1\n").append(w).append(" ").append(h).append("\n");
+        java.awt.image.Raster raster = gray.getRaster();
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                if (x > 0) sb.append(' ');
+                sb.append(raster.getSample(x, y, 0) < 128 ? '1' : '0');
+            }
+            sb.append('\n');
+        }
+        return sb.toString().getBytes("UTF-8");
+    }
+
+    private byte[] encodeAi(BufferedImage img) throws IOException {
+        ByteArrayOutputStream pngBuf = new ByteArrayOutputStream();
+        ImageIO.write(img, "png", pngBuf);
+        String b64 = Base64.getEncoder().encodeToString(pngBuf.toByteArray());
+        int w = img.getWidth(), h = img.getHeight();
+        String content = String.format(Locale.US,
+                "q\n%.4f 0 0 %.4f 0 0 cm\n/Im0 Do\nQ\n", (float) w, (float) h);
+        byte[] contentBytes = content.getBytes("ISO-8859-1");
+        String imageStream = String.format(Locale.US,
+                "%%%%BeginProlog\n%%%%EndProlog\n%%%%Page: 1 1\n",
+                w, h);
+        ByteArrayOutputStream buf = new ByteArrayOutputStream(pngBuf.size() + 4096);
+        String header = String.format(Locale.US,
+                "%%!PS-Adobe-3.0\n%%%%Creator: AnyConvert\n%%%%BoundingBox: 0 0 %d %d\n%%%%EndComments\n",
+                w, h);
+        buf.write(header.getBytes("ISO-8859-1"));
+        writePdf(buf, "%PDF-1.3\n%\u00e2\u00e3\u00cf\u00d3\n");
+        int off1 = buf.size(); writePdf(buf, "1 0 obj\n<</Type /Catalog /Pages 2 0 R>>\nendobj\n");
+        int off2 = buf.size(); writePdf(buf, "2 0 obj\n<</Type /Pages /Kids [3 0 R] /Count 1>>\nendobj\n");
+        int off3 = buf.size(); writePdf(buf, String.format(Locale.US,
+                "3 0 obj\n<</Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d]"
+                        + " /Contents 4 0 R /Resources <</XObject <</Im0 5 0 R>>>>>>\nendobj\n", w, h));
+        int off4 = buf.size();
+        writePdf(buf, "4 0 obj\n<</Length " + contentBytes.length + ">>\nstream\n");
+        buf.write(contentBytes);
+        writePdf(buf, "\nendstream\nendobj\n");
+        byte[] jpegBytes = encodeJpeg(flattenAlpha(img, Color.WHITE), 0.92f);
+        int off5 = buf.size();
+        writePdf(buf, String.format(Locale.US,
+                "5 0 obj\n<</Type /XObject /Subtype /Image /Width %d /Height %d"
+                        + " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length %d>>\nstream\n",
+                w, h, jpegBytes.length));
+        buf.write(jpegBytes);
+        writePdf(buf, "\nendstream\nendobj\n");
+        int xrefOffset = buf.size();
+        writePdf(buf, "xref\n0 6\n");
+        writePdf(buf, "0000000000 65535 f \n");
+        writePdf(buf, String.format("%010d 00000 n \n", off1));
+        writePdf(buf, String.format("%010d 00000 n \n", off2));
+        writePdf(buf, String.format("%010d 00000 n \n", off3));
+        writePdf(buf, String.format("%010d 00000 n \n", off4));
+        writePdf(buf, String.format("%010d 00000 n \n", off5));
+        writePdf(buf, "trailer\n<</Size 6 /Root 1 0 R>>\nstartxref\n" + xrefOffset + "\n%%EOF\n");
+        return buf.toByteArray();
     }
 
     private byte[] encodeHeicFallback(BufferedImage img) throws Exception {
@@ -542,7 +643,6 @@ public class ConversionService {
         }
         return encodeJpeg(img, 0.95f);
     }
-
 
     private byte[] encodeStandard(BufferedImage img, String fmt) throws IOException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
@@ -563,7 +663,172 @@ public class ConversionService {
         return encodeStandard(img, fmt);
     }
 
+    private byte[] encodeViaImageIOOrFfmpeg(BufferedImage img, String fmt) throws Exception {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        if (ImageIO.write(img, fmt, baos) && baos.size() > 0) {
+            return baos.toByteArray();
+        }
+        if (FfmpegLoader.isAvailable()) {
+            return FfmpegImageConverter.encode(img, fmt);
+        }
+        throw new IOException("Нет доступного кодировщика для формата: " + fmt);
+    }
+
+    private byte[] encodeJp2(BufferedImage img) throws Exception {
+        BufferedImage src = flattenAlpha(img, Color.WHITE);
+        if (src.getType() != BufferedImage.TYPE_3BYTE_BGR) {
+            BufferedImage bgr = new BufferedImage(src.getWidth(), src.getHeight(), BufferedImage.TYPE_3BYTE_BGR);
+            Graphics2D g = bgr.createGraphics();
+            g.drawImage(src, 0, 0, null);
+            g.dispose();
+            src = bgr;
+        }
+
+        String[] candidates = {"JPEG2000", "jpeg2000", "jpeg 2000", "jp2"};
+        for (String name : candidates) {
+            Iterator<ImageWriter> it = ImageIO.getImageWritersByFormatName(name);
+            if (it.hasNext()) {
+                ImageWriter w = it.next();
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                try (MemoryCacheImageOutputStream ios = new MemoryCacheImageOutputStream(baos)) {
+                    w.setOutput(ios);
+                    w.write(src);
+                } catch (Exception ex) {
+                    continue;
+                } finally {
+                    w.dispose();
+                }
+                if (baos.size() > 0) return baos.toByteArray();
+            }
+        }
+        if (FfmpegLoader.isAvailable()) {
+            return encodeJp2ViaFfmpeg(img);
+        }
+        throw new IOException("Нет доступного кодировщика для JP2");
+    }
+
+    private byte[] encodeJp2ViaFfmpeg(BufferedImage img) throws Exception {
+        File tmpPng = File.createTempFile("ac_src_", ".png");
+        File tmpDir = tmpPng.getParentFile();
+        File tmpOut = new File(tmpDir, "ac_jp2_" + System.nanoTime() + ".jp2");
+        try {
+            javax.imageio.ImageIO.write(flattenAlpha(img, Color.WHITE), "png", tmpPng);
+            try (org.bytedeco.javacv.FFmpegFrameGrabber grabber =
+                         new org.bytedeco.javacv.FFmpegFrameGrabber(tmpPng)) {
+                grabber.start();
+                org.bytedeco.javacv.Frame frame = grabber.grabImage();
+                if (frame == null) throw new IOException("JP2/FFmpeg: не удалось прочитать PNG");
+                int inputPixFmt = grabber.getPixelFormat();
+
+                org.bytedeco.javacv.FFmpegFrameRecorder recorder =
+                        new org.bytedeco.javacv.FFmpegFrameRecorder(
+                                tmpOut.getAbsolutePath(), img.getWidth(), img.getHeight());
+                try {
+                    recorder.setFormat("image2");
+                    recorder.setVideoCodec(org.bytedeco.ffmpeg.global.avcodec.AV_CODEC_ID_JPEG2000);
+                    recorder.setPixelFormat(org.bytedeco.ffmpeg.global.avutil.AV_PIX_FMT_RGB24);
+                    recorder.setFrameRate(1);
+                    recorder.getVideoOptions().put("update", "1");
+                    recorder.start();
+                    recorder.record(frame, inputPixFmt);
+                    recorder.stop();
+                } catch (Exception e) {
+                    try { recorder.release(); } catch (Exception ignored) {}
+                    throw e;
+                } finally {
+                    try { recorder.close(); } catch (Exception ignored) {}
+                }
+            }
+            if (!tmpOut.exists() || tmpOut.length() == 0)
+                throw new IOException("JP2/FFmpeg: пустой результат");
+            return Files.readAllBytes(tmpOut.toPath());
+        } finally {
+            tmpPng.delete();
+            tmpOut.delete();
+        }
+    }
+
+    private byte[] encodeDds(BufferedImage img) throws Exception {
+        Iterator<ImageWriter> it = ImageIO.getImageWritersByFormatName("dds");
+        if (it.hasNext()) {
+            ImageWriter w = it.next();
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            try (MemoryCacheImageOutputStream ios = new MemoryCacheImageOutputStream(baos)) {
+                w.setOutput(ios);
+                w.write(img);
+            } catch (Exception ex) {
+            } finally {
+                w.dispose();
+            }
+            if (baos.size() > 0) return baos.toByteArray();
+        }
+
+        return encodeDdsNative(img);
+    }
+
+    private byte[] encodeDdsNative(BufferedImage img) throws Exception {
+        BufferedImage argb = toARGB(img);
+        int w = argb.getWidth();
+        int h = argb.getHeight();
+
+        ByteArrayOutputStream buf = new ByteArrayOutputStream(w * h * 4 + 128);
+
+        writeLEInt(buf, 0x20534444);
+        writeLEInt(buf, 124);
+        writeLEInt(buf, 0x0002100F);
+        writeLEInt(buf, h);
+        writeLEInt(buf, w);
+        writeLEInt(buf, w * 4);
+        writeLEInt(buf, 0);
+        writeLEInt(buf, 1);
+        for (int i = 0; i < 11; i++) writeLEInt(buf, 0);
+
+        writeLEInt(buf, 32);
+        writeLEInt(buf, 0x41);
+        writeLEInt(buf, 0);
+        writeLEInt(buf, 32);
+        writeLEInt(buf, 0x00FF0000);
+        writeLEInt(buf, 0x0000FF00);
+        writeLEInt(buf, 0x000000FF);
+        writeLEInt(buf, 0xFF000000);
+
+        writeLEInt(buf, 0x1000);
+        writeLEInt(buf, 0);
+        writeLEInt(buf, 0);
+        writeLEInt(buf, 0);
+        writeLEInt(buf, 0);
+
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int argbPx = argb.getRGB(x, y);
+                int a = (argbPx >>> 24) & 0xFF;
+                int r = (argbPx >> 16)  & 0xFF;
+                int g = (argbPx >> 8)   & 0xFF;
+                int b =  argbPx         & 0xFF;
+                buf.write(b);
+                buf.write(g);
+                buf.write(r);
+                buf.write(a);
+            }
+        }
+        return buf.toByteArray();
+    }
+
+    private void writeLEInt(OutputStream out, int v) throws IOException {
+        out.write(v         & 0xFF);
+        out.write((v >> 8)  & 0xFF);
+        out.write((v >> 16) & 0xFF);
+        out.write((v >> 24) & 0xFF);
+    }
+
     private byte[] encodeJpeg(BufferedImage img, float quality) throws IOException {
+        if (img.getColorModel().hasAlpha()) {
+            img = flattenAlpha(img, Color.WHITE);
+        }
+        if (img.getType() != BufferedImage.TYPE_INT_RGB &&
+                img.getType() != BufferedImage.TYPE_3BYTE_BGR) {
+            img = toRGB(img);
+        }
         Iterator<ImageWriter> it = ImageIO.getImageWritersByFormatName("jpeg");
         if (!it.hasNext()) throw new IOException("JPEG writer не найден");
         ImageWriter w = it.next();
@@ -642,23 +907,26 @@ public class ConversionService {
     }
 
     private byte[] encodePdf(BufferedImage img) throws IOException {
-        byte[] jpegBytes = encodeJpeg(img, 0.92f);
-        int imgW = img.getWidth(), imgH = img.getHeight();
+        BufferedImage rgbImg = flattenAlpha(img, Color.WHITE);
+        if (rgbImg.getType() != BufferedImage.TYPE_INT_RGB) {
+            rgbImg = toRGB(rgbImg);
+        }
 
-        final float pageW = 595f, pageH = 842f, margin = 36f;
-        float maxW = pageW - margin * 2, maxH = pageH - margin * 2;
-        float scale = Math.min(maxW / imgW, maxH / imgH);
-        float dW = imgW * scale, dH = imgH * scale;
-        float x = margin + (maxW - dW) / 2f, y = margin + (maxH - dH) / 2f;
+        float pageW = rgbImg.getWidth();
+        float pageH = rgbImg.getHeight();
 
-        byte[] content = String.format("q\n%.4f 0 0 %.4f %.4f %.4f cm\n/Im0 Do\nQ\n",
-                dW, dH, x, y).getBytes("ISO-8859-1");
+        byte[] jpegBytes = encodeJpeg(rgbImg, 0.92f);
+        int imgW = rgbImg.getWidth(), imgH = rgbImg.getHeight();
+
+        byte[] content = String.format(Locale.US,
+                "q\n%.4f 0 0 %.4f 0 0 cm\n/Im0 Do\nQ\n",
+                pageW, pageH).getBytes("ISO-8859-1");
 
         ByteArrayOutputStream buf = new ByteArrayOutputStream(jpegBytes.length + 2048);
         writePdf(buf, "%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n");
         int off1 = buf.size(); writePdf(buf, "1 0 obj\n<</Type /Catalog /Pages 2 0 R>>\nendobj\n");
         int off2 = buf.size(); writePdf(buf, "2 0 obj\n<</Type /Pages /Kids [3 0 R] /Count 1>>\nendobj\n");
-        int off3 = buf.size(); writePdf(buf, String.format(
+        int off3 = buf.size(); writePdf(buf, String.format(Locale.US,
                 "3 0 obj\n<</Type /Page /Parent 2 0 R /MediaBox [0 0 %.4f %.4f]"
                         + " /Contents 4 0 R /Resources <</XObject <</Im0 5 0 R>>>>>>\nendobj\n", pageW, pageH));
         int off4 = buf.size();
@@ -666,7 +934,7 @@ public class ConversionService {
         buf.write(content);
         writePdf(buf, "\nendstream\nendobj\n");
         int off5 = buf.size();
-        writePdf(buf, String.format(
+        writePdf(buf, String.format(Locale.US,
                 "5 0 obj\n<</Type /XObject /Subtype /Image /Width %d /Height %d"
                         + " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length %d>>\nstream\n",
                 imgW, imgH, jpegBytes.length));
@@ -758,31 +1026,48 @@ public class ConversionService {
     }
 
     private byte[] encodeXpm(BufferedImage img) throws IOException {
+        if (img.getType() != BufferedImage.TYPE_INT_ARGB) {
+            img = toARGB(img);
+        }
+
         int width = img.getWidth(), height = img.getHeight();
+        boolean hasRealAlpha = img.getColorModel().hasAlpha();
+
         Map<Integer, String> colorIndex = new LinkedHashMap<>();
         int colorCount = 0;
         int[][] pixels = new int[height][width];
 
-        for (int y = 0; y < height; y++)
+        for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
-                pixels[y][x] = img.getRGB(x, y);
-                if (!colorIndex.containsKey(pixels[y][x]))
-                    colorIndex.put(pixels[y][x], encodeXpmCharN(colorCount++, 1));
+                int argb = img.getRGB(x, y);
+                if (!hasRealAlpha || ((argb >>> 24) == 0 && !isTransparentImage(img))) {
+                    argb = argb | 0xFF000000;
+                }
+                pixels[y][x] = argb;
+                colorIndex.putIfAbsent(argb, null);
             }
+        }
 
-        int cpp = colorCount > 64 ? 2 : 1;
-        colorIndex.clear(); colorCount = 0;
-        for (int y = 0; y < height; y++)
+        int numColors = colorIndex.size();
+        int cpp = numColors > 92 ? 2 : 1;
+
+        colorIndex.clear();
+        colorCount = 0;
+        for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
                 int c = pixels[y][x];
-                if (!colorIndex.containsKey(c)) colorIndex.put(c, encodeXpmCharN(colorCount++, cpp));
+                if (!colorIndex.containsKey(c)) {
+                    colorIndex.put(c, encodeXpmCharN(colorCount++, cpp));
+                }
             }
+        }
 
         StringBuilder sb = new StringBuilder();
-        sb.append("/* XPM */\nstatic char *image[] = {\n");
-        sb.append("/* columns rows colors chars-per-pixel */\n");
+        sb.append("/* XPM */\n");
+        sb.append("static char *image[] = {\n");
         sb.append("\"").append(width).append(" ").append(height).append(" ")
                 .append(colorIndex.size()).append(" ").append(cpp).append("\",\n");
+
         for (Map.Entry<Integer, String> e : colorIndex.entrySet()) {
             int argb = e.getKey();
             int a = (argb >>> 24) & 0xFF;
@@ -795,6 +1080,7 @@ public class ConversionService {
                         .append("\",\n");
             }
         }
+
         for (int y = 0; y < height; y++) {
             sb.append("\"");
             for (int x = 0; x < width; x++) sb.append(colorIndex.get(pixels[y][x]));
@@ -806,12 +1092,23 @@ public class ConversionService {
         return sb.toString().getBytes("UTF-8");
     }
 
-    /** Минимальный SVG-экспорт (растр → встроенный base64 PNG в SVG). */
+    private boolean isTransparentImage(BufferedImage img) {
+        if (!img.getColorModel().hasAlpha()) return false;
+        int w = Math.min(img.getWidth(), 256);
+        int h = Math.min(img.getHeight(), 256);
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                if (((img.getRGB(x, y) >>> 24) & 0xFF) < 255) return true;
+            }
+        }
+        return false;
+    }
+
     private byte[] encodeSvg(BufferedImage img) throws IOException {
         ByteArrayOutputStream pngBuf = new ByteArrayOutputStream();
         ImageIO.write(img, "png", pngBuf);
         String b64 = Base64.getEncoder().encodeToString(pngBuf.toByteArray());
-        String svg = String.format(
+        String svg = String.format(Locale.US,
                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                         + "<svg xmlns=\"http://www.w3.org/2000/svg\""
                         + " xmlns:xlink=\"http://www.w3.org/1999/xlink\""
@@ -912,13 +1209,17 @@ public class ConversionService {
     }
 
     private String encodeXpmCharN(int idx, int cpp) {
-        String chars = " .+@#$%&*=-;>',<!/~^()_:{}[]|abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        String chars = ".+@#$%&*=-;>',<!/~^()_:{}[]|abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
         if (cpp == 1) return String.valueOf(chars.charAt(idx % chars.length()));
         int len = chars.length();
         return String.valueOf(chars.charAt(idx / len % len)) + chars.charAt(idx % len);
     }
 
     private BufferedImage flattenAlpha(BufferedImage src, Color bg) {
+        if (!src.getColorModel().hasAlpha()) {
+            if (src.getType() == BufferedImage.TYPE_INT_RGB) return src;
+            return toRGB(src);
+        }
         BufferedImage dst = new BufferedImage(src.getWidth(), src.getHeight(), BufferedImage.TYPE_INT_RGB);
         Graphics2D g = dst.createGraphics();
         g.setColor(bg);
@@ -932,6 +1233,8 @@ public class ConversionService {
         if (src.getType() == BufferedImage.TYPE_INT_RGB) return src;
         BufferedImage dst = new BufferedImage(src.getWidth(), src.getHeight(), BufferedImage.TYPE_INT_RGB);
         Graphics2D g = dst.createGraphics();
+        g.setColor(Color.WHITE);
+        g.fillRect(0, 0, dst.getWidth(), dst.getHeight());
         g.drawImage(src, 0, 0, null);
         g.dispose();
         return dst;
@@ -941,6 +1244,10 @@ public class ConversionService {
         if (src.getType() == BufferedImage.TYPE_INT_ARGB) return src;
         BufferedImage dst = new BufferedImage(src.getWidth(), src.getHeight(), BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = dst.createGraphics();
+        if (!src.getColorModel().hasAlpha()) {
+            g.setColor(Color.WHITE);
+            g.fillRect(0, 0, dst.getWidth(), dst.getHeight());
+        }
         g.drawImage(src, 0, 0, null);
         g.dispose();
         return dst;

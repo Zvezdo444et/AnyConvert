@@ -17,7 +17,7 @@ import java.util.Set;
 public final class FfmpegImageConverter {
 
     public static final Set<String> FFMPEG_PREFERRED_READ = Set.of(
-            "avif", "heic", "exr", "mng", "jxl"
+            "avif", "heic", "exr", "mng", "jxl", "hdr"
     );
 
     public static final Set<String> FFMPEG_PREFERRED_WRITE = Set.of(
@@ -36,6 +36,9 @@ public final class FfmpegImageConverter {
 
     public static BufferedImage read(File file) throws Exception {
         String ext = getExt(file.getName());
+        if (ext.equals("hdr") || ext.equals("rgbe") || ext.equals("pic")) {
+            return readHdr(file);
+        }
         List<String> candidates = FORMAT_CANDIDATES.getOrDefault(ext, List.of(""));
         Exception lastEx = null;
         for (String hint : candidates) {
@@ -47,6 +50,61 @@ public final class FfmpegImageConverter {
         }
         throw new IOException("FFmpeg не смог открыть файл: " + file.getName()
                 + (lastEx != null ? " (" + lastEx.getMessage() + ")" : ""));
+    }
+
+    private static BufferedImage readHdr(File file) throws Exception {
+        try (FFmpegFrameGrabber grabber = new FFmpegFrameGrabber(file)) {
+            grabber.start();
+            Frame frame = grabber.grabImage();
+            if (frame == null) throw new IOException("HDR: кадр не найден");
+
+            int w = frame.imageWidth;
+            int h = frame.imageHeight;
+            int stride = frame.imageStride;
+
+            java.nio.ByteBuffer buf = (java.nio.ByteBuffer) frame.image[0];
+
+            int pixFmt = grabber.getPixelFormat();
+
+            if (pixFmt == avutil.AV_PIX_FMT_GBRPF32LE) {
+                java.nio.FloatBuffer fb = buf.order(java.nio.ByteOrder.LITTLE_ENDIAN).asFloatBuffer();
+                int floatStride = stride / 4;
+                int planeSize = floatStride * h;
+                BufferedImage result = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+                for (int y = 0; y < h; y++) {
+                    for (int x = 0; x < w; x++) {
+                        float gf = fb.get(y * floatStride + x);
+                        float bf = fb.get(planeSize + y * floatStride + x);
+                        float rf = fb.get(planeSize * 2 + y * floatStride + x);
+                        int r = Math.min(255, Math.max(0, Math.round(rf * 255f)));
+                        int g = Math.min(255, Math.max(0, Math.round(gf * 255f)));
+                        int b = Math.min(255, Math.max(0, Math.round(bf * 255f)));
+                        result.setRGB(x, y, (r << 16) | (g << 8) | b);
+                    }
+                }
+                return result;
+            }
+
+            BufferedImage result = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+            byte[] row = new byte[Math.abs(stride)];
+            int bpp = buf.capacity() / (h * Math.abs(stride) == 0 ? 1 : 1);
+            int bytesPerPixel = buf.capacity() / (w * h);
+            if (bytesPerPixel < 3) bytesPerPixel = 3;
+            for (int y = 0; y < h; y++) {
+                buf.position(y * Math.abs(stride));
+                int rowBytes = Math.min(Math.abs(stride), buf.remaining());
+                buf.get(row, 0, rowBytes);
+                for (int x = 0; x < w; x++) {
+                    int off = x * bytesPerPixel;
+                    if (off + 2 >= rowBytes) break;
+                    int b = row[off]     & 0xFF;
+                    int g = row[off + 1] & 0xFF;
+                    int r = row[off + 2] & 0xFF;
+                    result.setRGB(x, y, (r << 16) | (g << 8) | b);
+                }
+            }
+            return result;
+        }
     }
 
     private static BufferedImage tryRead(File file, String formatHint) throws Exception {
@@ -96,8 +154,8 @@ public final class FfmpegImageConverter {
 
     private static byte[] encodeAvif(BufferedImage img) throws Exception {
         BufferedImage src = flattenAlpha(img);
-        File tmpPng = File.createTempFile("anyconvert_src_", ".png");
-        File tmpOut = File.createTempFile("anyconvert_out_", ".avif");
+        File tmpPng = File.createTempFile("ac_src_", ".png");
+        File tmpOut = File.createTempFile("ac_out_", ".avif");
         try {
             javax.imageio.ImageIO.write(src, "png", tmpPng);
 
@@ -179,11 +237,7 @@ public final class FfmpegImageConverter {
             String type = new String(pngBytes, pngStart+4, 4, java.nio.charset.StandardCharsets.US_ASCII);
             byte[] data = new byte[len];
             System.arraycopy(pngBytes, pngStart+8, data, 0, len);
-            if (!type.equals("IHDR")) {
-                writeMngChunk(mng, type, data);
-            } else {
-                writeMngChunk(mng, type, data);
-            }
+            writeMngChunk(mng, type, data);
             pngStart += 12 + len;
             if (type.equals("IEND")) break;
         }
@@ -220,10 +274,11 @@ public final class FfmpegImageConverter {
     }
 
     private static byte[] encodeExr(BufferedImage img) throws Exception {
-        File tmpPng = File.createTempFile("anyconvert_src_", ".png");
-        File tmpOut = File.createTempFile("anyconvert_out_", ".exr");
+        File tmpPng = File.createTempFile("ac_src_", ".png");
+        File tmpDir = tmpPng.getParentFile();
+        File tmpOut = new File(tmpDir, "ac_exr_out_" + System.nanoTime() + ".exr");
         try {
-            javax.imageio.ImageIO.write(img, "png", tmpPng);
+            javax.imageio.ImageIO.write(flattenAlpha(img), "png", tmpPng);
 
             try (FFmpegFrameGrabber grabber = new FFmpegFrameGrabber(tmpPng)) {
                 grabber.setPixelFormat(avutil.AV_PIX_FMT_GBRPF32LE);
@@ -233,13 +288,14 @@ public final class FfmpegImageConverter {
 
                 int inputPixFmt = grabber.getPixelFormat();
 
-                FFmpegFrameRecorder recorder = new FFmpegFrameRecorder(tmpOut, img.getWidth(), img.getHeight());
+                FFmpegFrameRecorder recorder = new FFmpegFrameRecorder(
+                        tmpOut.getAbsolutePath(), img.getWidth(), img.getHeight());
                 try {
-                    recorder.setFormat("exr_pipe");
+                    recorder.setFormat("image2");
                     recorder.setVideoCodec(avcodec.AV_CODEC_ID_EXR);
                     recorder.setPixelFormat(avutil.AV_PIX_FMT_GBRPF32LE);
                     recorder.setFrameRate(1);
-                    recorder.setVideoOption("update", "1");
+                    recorder.getVideoOptions().put("update", "1");
                     recorder.start();
                     recorder.record(frame, inputPixFmt);
                     recorder.stop();
@@ -251,9 +307,9 @@ public final class FfmpegImageConverter {
                 }
             }
 
-            byte[] result = Files.readAllBytes(tmpOut.toPath());
-            if (result.length == 0) throw new IOException("EXR: FFmpeg записал пустой файл");
-            return result;
+            if (!tmpOut.exists() || tmpOut.length() == 0)
+                throw new IOException("EXR: FFmpeg записал пустой файл");
+            return Files.readAllBytes(tmpOut.toPath());
         } finally {
             tmpPng.delete();
             tmpOut.delete();
@@ -261,24 +317,33 @@ public final class FfmpegImageConverter {
     }
 
     private static byte[] encodeHdr(BufferedImage img) throws Exception {
-        File tmpPng = File.createTempFile("anyconvert_src_", ".png");
-        File tmpOut = File.createTempFile("anyconvert_out_", ".hdr");
+        BufferedImage src = flattenAlpha(img);
+        int w = src.getWidth();
+        int h = src.getHeight();
+
+        File tmpPng = File.createTempFile("ac_src_", ".png");
+        File tmpOut = File.createTempFile("ac_hdr_out_", ".hdr");
         try {
-            javax.imageio.ImageIO.write(flattenAlpha(img), "png", tmpPng);
+            javax.imageio.ImageIO.write(src, "png", tmpPng);
 
             try (FFmpegFrameGrabber grabber = new FFmpegFrameGrabber(tmpPng)) {
+                grabber.setPixelFormat(avutil.AV_PIX_FMT_BGR24);
                 grabber.start();
                 Frame frame = grabber.grabImage();
                 if (frame == null) throw new IOException("HDR: не удалось прочитать PNG");
 
-                FFmpegFrameRecorder recorder = new FFmpegFrameRecorder(tmpOut, img.getWidth(), img.getHeight());
+                int inputPixFmt = grabber.getPixelFormat();
+
+                FFmpegFrameRecorder recorder = new FFmpegFrameRecorder(
+                        tmpOut.getAbsolutePath(), w, h);
                 try {
                     recorder.setFormat("image2");
                     recorder.setVideoCodec(avcodec.AV_CODEC_ID_RADIANCE_HDR);
+                    recorder.setPixelFormat(avutil.AV_PIX_FMT_GBRPF32LE);
                     recorder.setFrameRate(1);
-                    recorder.setVideoOption("update", "1");
+                    recorder.getVideoOptions().put("update", "1");
                     recorder.start();
-                    recorder.record(frame);
+                    recorder.record(frame, inputPixFmt);
                     recorder.stop();
                 } catch (Exception e) {
                     safeRelease(recorder);
@@ -288,9 +353,9 @@ public final class FfmpegImageConverter {
                 }
             }
 
-            byte[] result = Files.readAllBytes(tmpOut.toPath());
-            if (result.length == 0) throw new IOException("HDR: FFmpeg записал пустой файл");
-            return result;
+            if (!tmpOut.exists() || tmpOut.length() == 0)
+                throw new IOException("HDR: FFmpeg записал пустой файл");
+            return java.nio.file.Files.readAllBytes(tmpOut.toPath());
         } finally {
             tmpPng.delete();
             tmpOut.delete();
@@ -298,22 +363,27 @@ public final class FfmpegImageConverter {
     }
 
     private static byte[] encodeGeneric(BufferedImage img, String ext) throws Exception {
-        File tmpPng = File.createTempFile("anyconvert_src_", ".png");
-        File tmpOut = File.createTempFile("anyconvert_out_", "." + ext);
+        File tmpPng = File.createTempFile("ac_src_", ".png");
+        File tmpDir = tmpPng.getParentFile();
+        File tmpOut = new File(tmpDir, "ac_out_" + System.nanoTime() + "." + ext);
         try {
-            javax.imageio.ImageIO.write(img, "png", tmpPng);
+            javax.imageio.ImageIO.write(flattenAlpha(img), "png", tmpPng);
 
             try (FFmpegFrameGrabber grabber = new FFmpegFrameGrabber(tmpPng)) {
                 grabber.start();
                 Frame frame = grabber.grabImage();
                 if (frame == null) throw new IOException("encodeGeneric: не удалось прочитать PNG для " + ext);
 
-                FFmpegFrameRecorder recorder = new FFmpegFrameRecorder(tmpOut, img.getWidth(), img.getHeight());
+                int inputPixFmt = grabber.getPixelFormat();
+
+                FFmpegFrameRecorder recorder = new FFmpegFrameRecorder(
+                        tmpOut.getAbsolutePath(), img.getWidth(), img.getHeight());
                 try {
                     recorder.setFormat(ext);
                     recorder.setFrameRate(1);
+                    recorder.getVideoOptions().put("update", "1");
                     recorder.start();
-                    recorder.record(frame);
+                    recorder.record(frame, inputPixFmt);
                     recorder.stop();
                 } catch (Exception e) {
                     safeRelease(recorder);
@@ -323,9 +393,9 @@ public final class FfmpegImageConverter {
                 }
             }
 
-            byte[] result = Files.readAllBytes(tmpOut.toPath());
-            if (result.length == 0) throw new IOException("encodeGeneric: FFmpeg записал пустой файл для " + ext);
-            return result;
+            if (!tmpOut.exists() || tmpOut.length() == 0)
+                throw new IOException("encodeGeneric: FFmpeg записал пустой файл для " + ext);
+            return Files.readAllBytes(tmpOut.toPath());
         } finally {
             tmpPng.delete();
             tmpOut.delete();
