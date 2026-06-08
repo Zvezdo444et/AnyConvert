@@ -4,7 +4,7 @@
   <groupId>zvezdo4et</groupId>
   <artifactId>anyconvert</artifactId>
   <name>AnyConvert</name>
-  <version>1.4</version>
+  <version>1.9</version>
   <description>Утилита для перевода картинок в разные форматы</description>
   <url>https://github.com/Zvezdo444et</url>
   <developers>
@@ -53,6 +53,26 @@
           <noManPages>true</noManPages>
           <stripDebug>true</stripDebug>
           <noHeaderFiles>true</noHeaderFiles>
+        </configuration>
+      </plugin>
+      <plugin>
+        <groupId>org.owasp</groupId>
+        <artifactId>dependency-check-maven</artifactId>
+        <version>10.0.3</version>
+        <executions>
+          <execution>
+            <goals>
+              <goal>check</goal>
+            </goals>
+          </execution>
+        </executions>
+        <configuration>
+          <failBuildOnCVSS>7</failBuildOnCVSS>
+          <suppressionFile>dependency-check-suppressions.xml</suppressionFile>
+          <formats>
+            <format>HTML</format>
+            <format>JSON</format>
+          </formats>
         </configuration>
       </plugin>
       <plugin>
@@ -110,6 +130,15 @@
       </exclusions>
     </dependency>
   </dependencies>
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>commons-io</groupId>
+        <artifactId>commons-io</artifactId>
+        <version>${commons-io.version}</version>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
   <properties>
     <maven.compiler.target>23</maven.compiler.target>
     <twelvemonkeys.version>3.12.0</twelvemonkeys.version>
@@ -117,6 +146,8 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <javafx.version>17.0.6</javafx.version>
     <junit.version>5.10.2</junit.version>
+    <commons-io.version>2.18.0</commons-io.version>
+    <javacv.version>1.5.10</javacv.version>
     <batik.version>1.18</batik.version>
   </properties>
 </project>
