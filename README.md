@@ -1,5 +1,7 @@
 # AnyConvert
 
+🌐 **Русский** · [English](README.en.md)
+
 Десктопный конвертер файлов для Windows: изображения (40+ форматов), документы, видео и аудио — в одном окне, с пакетной обработкой, drag-and-drop и сохранением в ZIP.
 
 ![Java](https://img.shields.io/badge/Java-23-orange) ![JavaFX](https://img.shields.io/badge/JavaFX-17.0.6-blue) ![Windows](https://img.shields.io/badge/Platform-Windows-blue) ![License](https://img.shields.io/badge/License-MIT-green)
