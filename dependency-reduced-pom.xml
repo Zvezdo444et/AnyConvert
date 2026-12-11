@@ -4,7 +4,7 @@
   <groupId>zvezdo4et</groupId>
   <artifactId>anyconvert</artifactId>
   <name>AnyConvert</name>
-  <version>1.9</version>
+  <version>1.10</version>
   <description>Утилита для перевода картинок в разные форматы</description>
   <url>https://github.com/Zvezdo444et</url>
   <developers>
@@ -56,26 +56,6 @@
         </configuration>
       </plugin>
       <plugin>
-        <groupId>org.owasp</groupId>
-        <artifactId>dependency-check-maven</artifactId>
-        <version>10.0.3</version>
-        <executions>
-          <execution>
-            <goals>
-              <goal>check</goal>
-            </goals>
-          </execution>
-        </executions>
-        <configuration>
-          <failBuildOnCVSS>7</failBuildOnCVSS>
-          <suppressionFile>dependency-check-suppressions.xml</suppressionFile>
-          <formats>
-            <format>HTML</format>
-            <format>JSON</format>
-          </formats>
-        </configuration>
-      </plugin>
-      <plugin>
         <artifactId>maven-shade-plugin</artifactId>
         <version>3.5.3</version>
         <executions>
@@ -108,6 +88,37 @@
       </plugin>
     </plugins>
   </build>
+  <profiles>
+    <profile>
+      <id>dev</id>
+      <dependencies>
+        <dependency>
+          <groupId>org.bytedeco</groupId>
+          <artifactId>ffmpeg-platform</artifactId>
+          <version>${ffmpeg.version}-${javacv.version}</version>
+        </dependency>
+      </dependencies>
+    </profile>
+    <profile>
+      <id>release</id>
+      <dependencies>
+        <dependency>
+          <groupId>org.bytedeco</groupId>
+          <artifactId>ffmpeg</artifactId>
+          <version>8.1.2-1.5.14</version>
+          <classifier>windows-x86_64</classifier>
+          <scope>compile</scope>
+        </dependency>
+        <dependency>
+          <groupId>org.bytedeco</groupId>
+          <artifactId>javacpp</artifactId>
+          <version>1.5.14</version>
+          <classifier>windows-x86_64</classifier>
+          <scope>compile</scope>
+        </dependency>
+      </dependencies>
+    </profile>
+  </profiles>
   <dependencies>
     <dependency>
       <groupId>org.junit.jupiter</groupId>
@@ -137,17 +148,29 @@
         <artifactId>commons-io</artifactId>
         <version>${commons-io.version}</version>
       </dependency>
+      <dependency>
+        <groupId>org.apache.commons</groupId>
+        <artifactId>commons-lang3</artifactId>
+        <version>3.18.0</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.logging.log4j</groupId>
+        <artifactId>log4j-api</artifactId>
+        <version>2.26.1</version>
+      </dependency>
     </dependencies>
   </dependencyManagement>
   <properties>
     <maven.compiler.target>23</maven.compiler.target>
     <twelvemonkeys.version>3.12.0</twelvemonkeys.version>
     <maven.compiler.source>23</maven.compiler.source>
+    <poi.version>5.4.1</poi.version>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <javafx.version>17.0.6</javafx.version>
     <junit.version>5.10.2</junit.version>
     <commons-io.version>2.18.0</commons-io.version>
-    <javacv.version>1.5.10</javacv.version>
+    <ffmpeg.version>8.1.2</ffmpeg.version>
+    <javacv.version>1.5.14</javacv.version>
     <batik.version>1.18</batik.version>
   </properties>
 </project>

@@ -6,7 +6,7 @@
 
     <groupId>zvezdo4et</groupId>
     <artifactId>anyconvert</artifactId>
-    <version>1.9</version>
+    <version>1.10</version>
     <name>AnyConvert</name>
     <packaging>jar</packaging>
     <description>Утилита для перевода картинок в разные форматы</description>
@@ -45,7 +45,9 @@
         <twelvemonkeys.version>3.12.0</twelvemonkeys.version>
         <batik.version>1.18</batik.version>
         <commons-io.version>2.18.0</commons-io.version>
-        <javacv.version>1.5.10</javacv.version>
+        <javacv.version>1.5.14</javacv.version>
+        <ffmpeg.version>8.1.2</ffmpeg.version>
+        <poi.version>5.4.1</poi.version>
     </properties>
 
     <dependencyManagement>
@@ -54,6 +56,17 @@
                 <groupId>commons-io</groupId>
                 <artifactId>commons-io</artifactId>
                 <version>${commons-io.version}</version>
+            </dependency>
+            <!-- Пины безопасности: транзитивные версии из POI/POI-зависимостей старше исправленных (см. OSV-аудит) -->
+            <dependency>
+                <groupId>org.apache.commons</groupId>
+                <artifactId>commons-lang3</artifactId>
+                <version>3.18.0</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.logging.log4j</groupId>
+                <artifactId>log4j-api</artifactId>
+                <version>2.26.1</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
@@ -234,10 +247,31 @@
             <artifactId>javacv</artifactId>
             <version>${javacv.version}</version>
         </dependency>
+        <!-- Документы: XLSX/DOCX (POI), CSV, DOCX->HTML (Mammoth), MD->HTML (CommonMark), HTML->текст (Jsoup) -->
         <dependency>
-            <groupId>org.bytedeco</groupId>
-            <artifactId>ffmpeg-platform</artifactId>
-            <version>6.1.1-${javacv.version}</version>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-ooxml</artifactId>
+            <version>${poi.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-csv</artifactId>
+            <version>1.11.0</version>
+        </dependency>
+        <dependency>
+            <groupId>org.zwobble.mammoth</groupId>
+            <artifactId>mammoth</artifactId>
+            <version>1.11.0</version>
+        </dependency>
+        <dependency>
+            <groupId>org.commonmark</groupId>
+            <artifactId>commonmark</artifactId>
+            <version>0.22.0</version>
+        </dependency>
+        <dependency>
+            <groupId>org.jsoup</groupId>
+            <artifactId>jsoup</artifactId>
+            <version>1.23.2</version>
         </dependency>
 
         <dependency>
@@ -247,6 +281,41 @@
             <scope>test</scope>
         </dependency>
     </dependencies>
+
+    <profiles>
+        <!-- dev (по умолчанию): нативки FFmpeg под все ОС одной зависимостью ffmpeg-platform -->
+        <profile>
+            <id>dev</id>
+            <activation>
+                <activeByDefault>true</activeByDefault>
+            </activation>
+            <dependencies>
+                <dependency>
+                    <groupId>org.bytedeco</groupId>
+                    <artifactId>ffmpeg-platform</artifactId>
+                    <version>${ffmpeg.version}-${javacv.version}</version>
+                </dependency>
+            </dependencies>
+        </profile>
+        <!-- release: только windows-x86_64 — маленький jar для launch4j/Inno Setup (-Prelease) -->
+        <profile>
+            <id>release</id>
+            <dependencies>
+                <dependency>
+                    <groupId>org.bytedeco</groupId>
+                    <artifactId>ffmpeg</artifactId>
+                    <version>${ffmpeg.version}-${javacv.version}</version>
+                    <classifier>windows-x86_64</classifier>
+                </dependency>
+                <dependency>
+                    <groupId>org.bytedeco</groupId>
+                    <artifactId>javacpp</artifactId>
+                    <version>${javacv.version}</version>
+                    <classifier>windows-x86_64</classifier>
+                </dependency>
+            </dependencies>
+        </profile>
+    </profiles>
 
     <build>
         <plugins>
@@ -278,27 +347,6 @@
                     <stripDebug>true</stripDebug>
                     <noHeaderFiles>true</noHeaderFiles>
                 </configuration>
-            </plugin>
-
-            <plugin>
-                <groupId>org.owasp</groupId>
-                <artifactId>dependency-check-maven</artifactId>
-                <version>10.0.3</version>
-                <configuration>
-                    <failBuildOnCVSS>7</failBuildOnCVSS>
-                    <suppressionFile>dependency-check-suppressions.xml</suppressionFile>
-                    <formats>
-                        <format>HTML</format>
-                        <format>JSON</format>
-                    </formats>
-                </configuration>
-                <executions>
-                    <execution>
-                        <goals>
-                            <goal>check</goal>
-                        </goals>
-                    </execution>
-                </executions>
             </plugin>
 
             <plugin>

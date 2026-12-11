@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+
+<VBox fx:id="root" prefHeight="700.0" prefWidth="900.0"
+      xmlns:fx="http://javafx.com/fxml"
+      fx:controller="zvezdo4et.anyconvert.controller.MainController">
+    <MenuBar>
+        <Menu text="Файл">
+            <Menu fx:id="recentMenu" text="Недавние папки"/>
+            <MenuItem text="Очистить недавние папки" onAction="#onClearRecentFolders"/>
+        </Menu>
+    </MenuBar>
+    <TabPane fx:id="tabPane" side="TOP" tabClosingPolicy="UNAVAILABLE" VBox.vgrow="ALWAYS"/>
+</VBox>

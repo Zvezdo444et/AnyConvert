@@ -1,5 +1,6 @@
 package zvezdo4et.anyconvert.service;
 
+import javafx.application.Platform;
 import javafx.concurrent.Task;
 import org.apache.batik.transcoder.TranscoderInput;
 import org.apache.batik.transcoder.TranscoderOutput;
@@ -139,7 +140,7 @@ public class ConversionService {
                         + (entry.totalPages > 1 ? " (стр. " + (entry.pageIndex + 1) + ")" : "")
                         + " → " + outName;
 
-                ft.setStatus("Converting...");
+                setStatusLater(ft, "Converting...");
 
                 try {
                     byte[] bytes = convertFile(source, fmt, entry.pageIndex);
@@ -155,16 +156,22 @@ public class ConversionService {
                         }
                     }
 
-                    ft.setStatus("Done");
+                    setStatusLater(ft, "Done");
                     updateMessage(prefix + "  ✓ " + formatSize(bytes.length));
                     return true;
                 } catch (Exception e) {
-                    ft.setStatus("Error");
+                    setStatusLater(ft, "Error");
                     updateMessage(prefix + "  ✗ " + buildErrorMessage(e));
                     return false;
                 } finally {
                     updateProgress(idx + 1, total);
                 }
+            }
+
+            /** FileTask.status привязан к TableView — менять только из FX-потока. */
+            private void setStatusLater(FileTask ft, String s) {
+                if (Platform.isFxApplicationThread()) ft.setStatus(s);
+                else Platform.runLater(() -> ft.setStatus(s));
             }
 
             private String buildErrorMessage(Throwable t) {

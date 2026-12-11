@@ -11,7 +11,7 @@ import java.util.Objects;
 public class AnyConvertApplication extends Application {
     @Override
     public void start(Stage stage) throws IOException {
-        FXMLLoader fxmlLoader = new FXMLLoader(AnyConvertApplication.class.getResource("ui/anyconvert-view.fxml"));
+        FXMLLoader fxmlLoader = new FXMLLoader(AnyConvertApplication.class.getResource("ui/main-view.fxml"));
         Scene scene = new Scene(fxmlLoader.load(), 900, 700);
 
         stage.setTitle("AnyConvert");

@@ -5,57 +5,82 @@ import javafx.beans.binding.Bindings;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.collections.FXCollections;
+import javafx.collections.ListChangeListener;
 import javafx.collections.ObservableList;
 import javafx.collections.transformation.FilteredList;
 import javafx.concurrent.Task;
 import javafx.embed.swing.SwingFXUtils;
 import javafx.fxml.FXML;
-import javafx.scene.control.*;
+import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
-import javafx.scene.control.Menu;
-import javafx.scene.control.MenuItem;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.ProgressBar;
+import javafx.scene.control.RadioButton;
+import javafx.scene.control.TableCell;
+import javafx.scene.control.TableColumn;
+import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
+import javafx.scene.control.ToggleGroup;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.TransferMode;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.DirectoryChooser;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
+import zvezdo4et.anyconvert.core.ConversionOptions;
+import zvezdo4et.anyconvert.core.ConversionProfile;
+import zvezdo4et.anyconvert.core.FileNames;
 import zvezdo4et.anyconvert.model.FileTask;
-import zvezdo4et.anyconvert.service.ConversionService;
-import zvezdo4et.anyconvert.util.ConversionValidator;
 
 import javax.imageio.ImageIO;
-import java.awt.*;
+import java.awt.Desktop;
 import java.io.File;
 import java.io.IOException;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.prefs.Preferences;
 
-import static com.twelvemonkeys.io.FileUtil.getExtension;
 import static zvezdo4et.anyconvert.util.ImageIOUtils.getFileExtension;
 
-public class AnyConvertController {
+/**
+ * Контроллер одной вкладки. Общий вид (converter-pane.fxml) у всех вкладок,
+ * различие — в ConversionProfile: форматы, конвертер, панель опций.
+ */
+public class ConverterPaneController {
     @FXML private VBox root;
     @FXML private TableView<FileTask> fileTable;
     @FXML private TableColumn<FileTask, Long> sizeColumn;
-    @FXML private Menu recentMenu;
     @FXML private ComboBox<String> sourceFormatCombo;
     @FXML private ComboBox<String> targetFormatCombo;
     @FXML private RadioButton radioFolder, radioZip;
-    @FXML private Button btnSelect, btnPaste, btnClear, btnConvert;
+    @FXML private Button btnSelect, btnPaste, btnClear, btnConvert, btnCancel;
+    @FXML private StackPane optionsHolder;
     @FXML private ProgressBar progressBar;
     @FXML private TextArea logArea;
 
+    private final ConversionProfile profile;
+    /** Вызывается после изменения списка недавних папок (меню живёт в MainController). */
+    private final Runnable onRecentChanged;
+
     private final ObservableList<FileTask> fileList = FXCollections.observableArrayList();
-    private final Preferences prefs = Preferences.userNodeForPackage(AnyConvertController.class);
+    private final ObservableList<String> targetItems = FXCollections.observableArrayList();
+    private final Preferences prefs = Preferences.userNodeForPackage(ConverterPaneController.class);
     private final BooleanProperty isProcessing = new SimpleBooleanProperty(false);
-    private final ConversionService conversionService = new ConversionService();
+    private ConversionProfile.OptionsPanel optionsPanel;
+    private Task<Void> currentTask;
+
+    public ConverterPaneController(ConversionProfile profile, Runnable onRecentChanged) {
+        this.profile = profile;
+        this.onRecentChanged = onRecentChanged;
+    }
 
     @FXML
     public void initialize() {
@@ -70,15 +95,21 @@ public class AnyConvertController {
         fileTable.setItems(fileList);
         fileTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY);
 
-        setupSearchableCombo(sourceFormatCombo, ConversionValidator.ALL_FORMATS);
-        setupSearchableCombo(targetFormatCombo, ConversionValidator.getSupportedTargets());
+        setupSearchableCombo(sourceFormatCombo, FXCollections.observableArrayList(profile.sourceFormats()));
+        setupSearchableCombo(targetFormatCombo, targetItems);
+        targetItems.setAll(profile.targetFormatsFor(null));
+        targetFormatCombo.setValue(profile.defaultTarget());
 
-        targetFormatCombo.setValue("PNG");
+        optionsPanel = profile.optionsPanel();
+        if (optionsPanel != null && optionsHolder != null) {
+            optionsHolder.getChildren().add(optionsPanel.node());
+        }
 
         btnSelect.disableProperty().bind(isProcessing);
         btnPaste.disableProperty().bind(isProcessing);
         fileTable.disableProperty().bind(isProcessing);
         btnClear.disableProperty().bind(isProcessing);
+        if (btnCancel != null) btnCancel.disableProperty().bind(isProcessing.not());
 
         btnConvert.disableProperty().bind(
                 Bindings.isEmpty(fileList)
@@ -100,13 +131,43 @@ public class AnyConvertController {
             }
         });
 
-        loadRecentFolders();
+        // список целевых форматов зависит от файлов в таблице (важно для вкладки «Документы»)
+        fileList.addListener((ListChangeListener<FileTask>) c -> refreshTargets());
+
         setupDragAndDrop();
         setupClipboardHandler(root, fileList);
+
+        // Подсказка в лог для вкладки документов: какой офисный бэкенд доступен.
+        if (profile instanceof zvezdo4et.anyconvert.profile.DocumentProfile) {
+            boolean lo = zvezdo4et.anyconvert.docs.LibreOffice.isAvailable();
+            boolean ms = zvezdo4et.anyconvert.docs.MsOffice.anyAvailable();
+            if (!lo && !ms) {
+                log("Ни LibreOffice, ни Microsoft Office не найдены — доступны только базовые конвертации. "
+                        + "Установи один из офисов для DOCX/XLSX/PPTX → PDF.");
+            } else if (!lo) {
+                log("LibreOffice не найден — тяжёлые конвертации выполнятся через Microsoft Office.");
+            }
+        }
     }
 
-    private void setupSearchableCombo(ComboBox<String> combo, List<String> items) {
-        ObservableList<String> rawList = FXCollections.observableArrayList(items);
+    public void log(String s) {
+        if (logArea != null) logArea.appendText(s.endsWith("\n") ? s : s + "\n");
+    }
+
+    private void refreshTargets() {
+        Set<String> common = null;
+        for (FileTask t : fileList) {
+            Set<String> s = new LinkedHashSet<>(profile.targetFormatsFor(FileNames.extension(t.getName())));
+            if (common == null) common = s; else common.retainAll(s);
+        }
+        List<String> list = common == null ? profile.targetFormatsFor(null) : new ArrayList<>(common);
+        targetItems.setAll(list);
+        if (!list.contains(targetFormatCombo.getValue())) {
+            targetFormatCombo.setValue(list.isEmpty() ? null : list.get(0));
+        }
+    }
+
+    private void setupSearchableCombo(ComboBox<String> combo, ObservableList<String> rawList) {
         FilteredList<String> filteredList = new FilteredList<>(rawList, p -> true);
         combo.setItems(filteredList);
         combo.setEditable(true);
@@ -137,32 +198,44 @@ public class AnyConvertController {
         return String.format("%.2f %sB", bytes / Math.pow(1024, exp), pre);
     }
 
-    @FXML
-    private void onSelectFiles() {
+    private FileChooser.ExtensionFilter supportedFilter() {
+        String ext = sourceFormatCombo.getValue();
+        if (ext != null && !ext.isBlank()) {
+            return new FileChooser.ExtensionFilter(
+                    ext + " files", "*." + ext.toLowerCase(), "*." + ext.toUpperCase());
+        }
+        return new FileChooser.ExtensionFilter("Supported files",
+                profile.sourceFormats().stream()
+                        .flatMap(f -> java.util.stream.Stream.of("*." + f.toLowerCase(), "*." + f.toUpperCase()))
+                        .toArray(String[]::new));
+    }
+
+    private FileChooser chooserIn(String dir) {
         FileChooser fc = new FileChooser();
-        String desktopPath = System.getProperty("user.home") + File.separator + "Desktop";
-        String lastPath = prefs.get("last_save_path", desktopPath);
-        File initialDir = new File(lastPath);
-        if (initialDir.exists() && initialDir.isDirectory()) {
+        File initialDir = dir != null ? new File(dir) : null;
+        if (initialDir != null && initialDir.exists() && initialDir.isDirectory()) {
             fc.setInitialDirectory(initialDir);
         } else {
             fc.setInitialDirectory(new File(System.getProperty("user.home")));
         }
-        String ext = sourceFormatCombo.getValue();
-        if (ext != null && !ext.isBlank()) {
-            fc.getExtensionFilters().add(new FileChooser.ExtensionFilter(
-                    ext + " files", "*." + ext.toLowerCase(), "*." + ext.toUpperCase()));
-        } else {
-            fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("All Supported Images",
-                    ConversionValidator.ALL_FORMATS.stream()
-                            .flatMap(f -> java.util.stream.Stream.of("*." + f.toLowerCase(), "*." + f.toUpperCase()))
-                            .toArray(String[]::new)));
-        }
-        List<File> files = fc.showOpenMultipleDialog(new Stage());
+        fc.getExtensionFilters().add(supportedFilter());
+        return fc;
+    }
+
+    @FXML
+    private void onSelectFiles() {
+        String lastPath = prefs.get("last_save_path", System.getProperty("user.home") + File.separator + "Desktop");
+        List<File> files = chooserIn(lastPath).showOpenMultipleDialog(new Stage());
         if (files != null && !files.isEmpty()) {
             addFiles(files);
             saveFolder(files.get(0).getParent());
         }
+    }
+
+    /** Открыть диалог выбора из недавней папки (вызывается из общего меню MainController). */
+    public void openFromRecentFolder(String path) {
+        List<File> files = chooserIn(path).showOpenMultipleDialog(new Stage());
+        if (files != null) addFiles(files);
     }
 
     @FXML
@@ -190,9 +263,9 @@ public class AnyConvertController {
         List<FileTask> validTasks = new LinkedList<>();
 
         for (FileTask task : fileList) {
-            String sourceExt = getExtension(new File(task.getPath()));
+            String sourceExt = FileNames.extension(task.getName());
 
-            if (!ConversionValidator.isCompatible(sourceExt, targetFormat)) {
+            if (!profile.isCompatible(sourceExt, targetFormat)) {
                 if (fileList.size() == 1) {
                     showError("Несовместимый формат",
                             "Файл '" + task.getName() + "' нельзя конвертировать в " + targetFormat.toUpperCase());
@@ -236,31 +309,42 @@ public class AnyConvertController {
         }
 
         if (destination != null) {
-            isProcessing.set(true);
             final String finalTargetFormat = targetFormat;
             boolean isZip = radioZip.isSelected();
+            ConversionOptions opts = optionsPanel != null ? optionsPanel.read() : ConversionOptions.NONE;
 
-            Task<Void> task = conversionService.createConversionTask(
-                    fileList, finalTargetFormat, destination, isZip, null);
+            currentTask = profile.createTask(validTasks, finalTargetFormat, destination, isZip, opts);
+            progressBar.progressProperty().bind(currentTask.progressProperty());
+            currentTask.messageProperty().addListener((obs, o, n) -> { if (n != null) logArea.appendText(n + "\n"); });
 
-            progressBar.progressProperty().bind(task.progressProperty());
-            task.messageProperty().addListener((obs, o, n) -> logArea.appendText(n + "\n"));
-
-            task.setOnSucceeded(e -> {
-                isProcessing.set(false);
-                progressBar.progressProperty().unbind();
-                progressBar.setProgress(1.0);
-                openOutput(destination);
+            final File dest = destination;
+            currentTask.setOnSucceeded(e -> finish(dest));
+            currentTask.setOnCancelled(e -> {
+                logArea.appendText("─── Отменено пользователем ───\n");
+                finish(null);
             });
-            task.setOnFailed(e -> {
-                isProcessing.set(false);
-                progressBar.progressProperty().unbind();
-                Throwable ex = task.getException();
+            currentTask.setOnFailed(e -> {
+                finish(null);
+                Throwable ex = currentTask.getException();
                 logArea.appendText("Критическая ошибка: " + (ex != null ? ex.getMessage() : "неизвестно") + "\n");
             });
 
-            new Thread(task).start();
+            isProcessing.set(true);
+            Thread t = new Thread(currentTask, "convert-worker");
+            t.setDaemon(true);                 // не держит JVM при закрытии окна
+            t.start();
         }
+    }
+
+    private void finish(File out) {
+        isProcessing.set(false);
+        progressBar.progressProperty().unbind();
+        progressBar.setProgress(out != null ? 1.0 : 0);
+        if (out != null) openOutput(out);
+    }
+
+    @FXML private void onCancel() {
+        if (currentTask != null) currentTask.cancel();
     }
 
     private void showError(String header, String content) {
@@ -296,7 +380,7 @@ public class AnyConvertController {
                     File file = new File(System.getProperty("java.io.tmpdir"), UUID.randomUUID().toString() + ".png");
                     try {
                         ImageIO.write(SwingFXUtils.fromFXImage(image, null), "png", file);
-                        fileTasks.add(new FileTask(file.getName(), file.length(), "Ready", file.getAbsolutePath()));
+                        addFiles(List.of(file));   // через processFile — с проверкой профиля вкладки
                     } catch (IOException e) {
                         e.printStackTrace();
                     }
@@ -319,7 +403,7 @@ public class AnyConvertController {
         }
 
         String fileExt = getFileExtension(file).toUpperCase();
-        boolean isSupportedFormat = ConversionValidator.ALL_FORMATS.contains(fileExt);
+        boolean isSupportedFormat = profile.sourceFormats().contains(fileExt);
 
         String selectedExt = sourceFormatCombo.getValue();
         boolean matchesSelection;
@@ -343,7 +427,7 @@ public class AnyConvertController {
     @FXML
     private void onClearRecentFolders() {
         prefs.put("recent_folders", "");
-        recentMenu.getItems().clear();
+        if (onRecentChanged != null) onRecentChanged.run();
         logArea.appendText("История недавних папок очищена.\n");
     }
 
@@ -370,30 +454,6 @@ public class AnyConvertController {
         list.add(0, path);
         if (list.size() > 5) list = list.subList(0, 5);
         prefs.put("recent_folders", String.join("|", list));
-        loadRecentFolders();
-    }
-
-    private void loadRecentFolders() {
-        recentMenu.getItems().clear();
-        String saved = prefs.get("recent_folders", "");
-        if (!saved.isEmpty()) {
-            for (String path : saved.split("\\|")) {
-                MenuItem item = new MenuItem(path);
-                item.setOnAction(e -> {
-                    FileChooser fc = new FileChooser();
-                    fc.setInitialDirectory(new File(path));
-                    String ext = sourceFormatCombo.getValue();
-                    if (ext != null && !ext.isBlank()) {
-                        fc.getExtensionFilters().add(new FileChooser.ExtensionFilter(ext, "*." + ext.toLowerCase()));
-                    } else {
-                        fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("All Supported Images",
-                                ConversionValidator.ALL_FORMATS.stream().map(f -> "*." + f.toLowerCase()).toArray(String[]::new)));
-                    }
-                    List<File> files = fc.showOpenMultipleDialog(new Stage());
-                    if (files != null) addFiles(files);
-                });
-                recentMenu.getItems().add(item);
-            }
-        }
+        if (onRecentChanged != null) onRecentChanged.run();
     }
 }

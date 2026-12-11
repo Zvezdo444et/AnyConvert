@@ -6,18 +6,12 @@
 <?import javafx.geometry.Insets?>
 
 <?import java.net.URL?>
-<VBox fx:id="root" prefHeight="700.0" prefWidth="900.0" xmlns:fx="http://javafx.com/fxml"
-      fx:controller="zvezdo4et.anyconvert.controller.AnyConvertController">
+<!-- Контроллер не задан в FXML: его создаёт MainController и передаёт профиль вкладки.
+     Этот FXML — общий для всех вкладок (Картинки / Видео / Аудио / Документы). -->
+<VBox fx:id="root" prefHeight="700.0" prefWidth="900.0" xmlns:fx="http://javafx.com/fxml" VBox.vgrow="ALWAYS">
     <stylesheets>
         <URL value="@theme.css" />
     </stylesheets>
-    <MenuBar>
-        <Menu text="Файл">
-            <Menu fx:id="recentMenu" text="Недавние папки">
-            </Menu>
-            <MenuItem text="Очистить недавние папки" onAction="#onClearRecentFolders"/>
-        </Menu>
-    </MenuBar>
     <VBox spacing="10" style="-fx-background-color: #f4f4f4;">
 
         <padding><Insets top="10" right="10" bottom="10" left="10"/></padding>
@@ -37,6 +31,8 @@
                     <RadioButton fx:id="radioZip" text="ZIP"/>
                 </HBox>
             </VBox>
+            <!-- Сюда профиль вкладки вставляет свою панель опций (качество/разрешение/битрейт) -->
+            <StackPane fx:id="optionsHolder"/>
         </HBox>
         <ToolBar style="-fx-background-color: transparent; -fx-padding: 0;">
             <Button fx:id="btnSelect" text="Выбрать файлы..." onAction="#onSelectFiles"/>
@@ -45,6 +41,7 @@
             <Button fx:id="btnClear" text="Очистить" onAction="#clearList"/>
             <Button fx:id="btnDelete" text="Удалить" onAction="#onDelete"/>
             <Pane HBox.hgrow="ALWAYS" />
+            <Button fx:id="btnCancel" text="Отмена" onAction="#onCancel"/>
             <Button fx:id="btnConvert" text="CONVERT" onAction="#onConvert"
                     styleClass="primary-btn"/>
         </ToolBar>

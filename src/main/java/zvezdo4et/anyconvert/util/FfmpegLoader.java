@@ -16,6 +16,11 @@ public final class FfmpegLoader {
             org.bytedeco.javacpp.Loader.load(org.bytedeco.ffmpeg.global.avformat.class);
             org.bytedeco.javacpp.Loader.load(org.bytedeco.ffmpeg.global.avutil.class);
             org.bytedeco.javacpp.Loader.load(org.bytedeco.ffmpeg.global.swscale.class);
+            // Без этого ошибки нативного ffmpeg тонут: видны только коды -22 и т.п.
+            try {
+                org.bytedeco.javacv.FFmpegLogCallback.set();
+                org.bytedeco.javacv.FFmpegLogCallback.setLevel(org.bytedeco.ffmpeg.global.avutil.AV_LOG_ERROR);
+            } catch (Throwable ignored) {}
             available = true;
         } catch (Throwable t) {
             available = false;
