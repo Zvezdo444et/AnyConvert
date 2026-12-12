@@ -1,21 +1,19 @@
 # AnyConvert
 
-🌐 [Русский](README.md) · **English**
+[Русский](README.md) · **English**
+
+![Java](https://img.shields.io/badge/Java-23-orange?style=flat-square) ![JavaFX](https://img.shields.io/badge/JavaFX-17.0.6-blue?style=flat-square) ![Windows](https://img.shields.io/badge/Platform-Windows-blue?style=flat-square) ![License](https://img.shields.io/github/license/Zvezdo444et/AnyConvert?style=flat-square)
 
 Desktop file converter for Windows: images (40+ formats), documents, video and audio — all in one window, with batch processing, drag-and-drop and ZIP output.
-
-![Java](https://img.shields.io/badge/Java-23-orange) ![JavaFX](https://img.shields.io/badge/JavaFX-17.0.6-blue) ![Windows](https://img.shields.io/badge/Platform-Windows-blue) ![License](https://img.shields.io/badge/License-MIT-green)
-
----
 
 ## Features
 
 The app is split into tabs by file type:
 
-- **🖼 Images** — conversion between 40+ image formats, multi-page PDF → one file per page, paste from clipboard (Ctrl+V)
-- **📄 Documents** — PDF/TXT/DOCX/HTML/MD/RTF/XLSX/CSV natively; with LibreOffice or Microsoft Office installed — also DOC/DOCX/ODT/XLS/XLSX/ODS/PPT/PPTX/ODP and more
-- **🎬 Video** — MP4, MKV, MOV, WEBM, AVI, WMV, FLV, GIF; quality, resolution (up to 2160p) and audio bitrate settings
-- **🎵 Audio** — MP3, AAC, M4A, OGG, OPUS, FLAC, WAV, AIFF, WMA; you can also extract the audio track from a video file
+- **Images** — conversion between 40+ image formats, multi-page PDF → one file per page, paste from clipboard (Ctrl+V)
+- **Documents** — PDF/TXT/DOCX/HTML/MD/RTF/XLSX/CSV natively; with LibreOffice or Microsoft Office installed — also DOC/DOCX/ODT/XLS/XLSX/ODS/PPT/PPTX/ODP and more
+- **Video** — MP4, MKV, MOV, WEBM, AVI, WMV, FLV, GIF; quality, resolution (up to 2160p) and audio bitrate settings
+- **Audio** — MP3, AAC, M4A, OGG, OPUS, FLAC, WAV, AIFF, WMA; you can also extract the audio track from a video file
 
 Common to all tabs:
 
@@ -25,8 +23,6 @@ Common to all tabs:
 - Filter files by source format
 - Recent folders history
 - Conversion log with progress bar and cancellation
-
----
 
 ## Supported formats
 
@@ -57,15 +53,11 @@ Common to all tabs:
 - **Video:** MP4, MKV, MOV, FLV, WEBM, AVI, WMV (output); input also accepts MPG, MPEG, M4V, 3GP, TS, MTS, M2TS, OGV, VOB, GIF
 - **Audio:** MP3, AAC, M4A, OGG, OPUS, FLAC, WAV, AIFF, WMA; input also accepts AMR, APE, MKA and video files (audio extraction)
 
----
-
 ## Requirements
 
 - **Windows 10/11 (64-bit)** for the installer — the Java runtime is bundled, nothing else to install
 - To run from source / JAR: **Java 23** (OpenJDK or equivalent)
 - Minimum **512 MB RAM** (2 GB recommended for large files)
-
----
 
 ## Installation and running
 
@@ -96,8 +88,6 @@ java -jar target/anyconvert-1.10.jar
 
 The script builds a JAR with windows-x86_64 natives only (`-Prelease`), wraps it with launch4j into a single exe and produces a signed Inno Setup installer with a bundled JRE.
 
----
-
 ## Usage
 
 1. Open the tab for the file type you need: **Images**, **Documents**, **Video** or **Audio**
@@ -110,8 +100,6 @@ The script builds a JAR with windows-x86_64 natives only (`-Prelease`), wraps it
 5. Press **CONVERT**
 
 Progress and the status of each file are shown in the table and the log area.
-
----
 
 ## Dependencies
 
@@ -128,11 +116,9 @@ Progress and the status of each file are shown in the table and the log area.
 | commons-csv / Mammoth / CommonMark / Jsoup | 1.11 / 1.11 / 0.22 / 1.23 | CSV, DOCX→HTML, MD→HTML, HTML→text |
 | JUnit Jupiter | 5.10.2 | Tests |
 
----
-
 ## Architecture
 
-```
+```text
 src/main/java/zvezdo4et/anyconvert/
 ├── AnyConvertApplication.java   — JavaFX entry point, creates tabs
 ├── Main.java                    — launcher
@@ -153,8 +139,6 @@ src/main/java/zvezdo4et/anyconvert/
 └── util/                        — ConversionValidator, FfmpegLoader, ImageIOUtils and more
 ```
 
----
-
 ## Tests
 
 ```bash
@@ -168,8 +152,6 @@ Coverage includes:
 - Video and audio (`MediaConverterTest`): containers, audio extraction, output file validity
 - The `FileTask` model and `StatsService` — conversion and ZIP counters
 
----
-
 ## Known limitations
 
 - **HEIC** — writing is not supported on Windows (no licensed H.265 encoder in ffmpeg-platform)
@@ -177,8 +159,6 @@ Coverage includes:
 - **AI** — read as PDF; written as PDF with a PS header
 - **DWG / DXF / BPG** — read-only
 - Extended document routes require LibreOffice or Microsoft Office to be installed
-
----
 
 ## License
 
