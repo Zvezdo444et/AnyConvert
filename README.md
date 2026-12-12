@@ -1,21 +1,19 @@
 # AnyConvert
 
-🌐 **Русский** · [English](README.en.md)
+**Русский** · [English](README.en.md)
+
+![Java](https://img.shields.io/badge/Java-23-orange?style=flat-square) ![JavaFX](https://img.shields.io/badge/JavaFX-17.0.6-blue?style=flat-square) ![Windows](https://img.shields.io/badge/Platform-Windows-blue?style=flat-square) ![License](https://img.shields.io/github/license/Zvezdo444et/AnyConvert?style=flat-square)
 
 Десктопный конвертер файлов для Windows: изображения (40+ форматов), документы, видео и аудио — в одном окне, с пакетной обработкой, drag-and-drop и сохранением в ZIP.
-
-![Java](https://img.shields.io/badge/Java-23-orange) ![JavaFX](https://img.shields.io/badge/JavaFX-17.0.6-blue) ![Windows](https://img.shields.io/badge/Platform-Windows-blue) ![License](https://img.shields.io/badge/License-MIT-green)
-
----
 
 ## Возможности
 
 Приложение разделено на вкладки по типам файлов:
 
-- **🖼 Картинки** — конвертация между 40+ форматами изображений, многостраничный PDF → файл на каждую страницу, вставка из буфера обмена (Ctrl+V)
-- **📄 Документы** — PDF/TXT/DOCX/HTML/MD/RTF/XLSX/CSV нативно; при установленном LibreOffice или Microsoft Office — DOC/DOCX/ODT/XLS/XLSX/ODS/PPT/PPTX/ODP и др.
-- **🎬 Видео** — MP4, MKV, MOV, WEBM, AVI, WMV, FLV, GIF; настройки качества, разрешения (до 2160p) и битрейта звука
-- **🎵 Аудио** — MP3, AAC, M4A, OGG, OPUS, FLAC, WAV, AIFF, WMA; можно извлечь звуковую дорожку из видео
+- **Картинки** — конвертация между 40+ форматами изображений, многостраничный PDF → файл на каждую страницу, вставка из буфера обмена (Ctrl+V)
+- **Документы** — PDF/TXT/DOCX/HTML/MD/RTF/XLSX/CSV нативно; при установленном LibreOffice или Microsoft Office — DOC/DOCX/ODT/XLS/XLSX/ODS/PPT/PPTX/ODP и др.
+- **Видео** — MP4, MKV, MOV, WEBM, AVI, WMV, FLV, GIF; настройки качества, разрешения (до 2160p) и битрейта звука
+- **Аудио** — MP3, AAC, M4A, OGG, OPUS, FLAC, WAV, AIFF, WMA; можно извлечь звуковую дорожку из видео
 
 Общее для всех вкладок:
 
@@ -25,8 +23,6 @@
 - Фильтрация файлов по исходному формату
 - История недавних папок
 - Лог процесса конвертации с прогресс-баром и отменой
-
----
 
 ## Поддерживаемые форматы
 
@@ -57,15 +53,11 @@
 - **Видео:** MP4, MKV, MOV, FLV, WEBM, AVI, WMV (выход); на входе также MPG, MPEG, M4V, 3GP, TS, MTS, M2TS, OGV, VOB, GIF
 - **Аудио:** MP3, AAC, M4A, OGG, OPUS, FLAC, WAV, AIFF, WMA; на входе также AMR, APE, MKA и видеофайлы (извлечение звука)
 
----
-
 ## Требования
 
 - **Windows 10/11 (64-bit)** для установщика — Java уже входит в поставку, отдельно ничего ставить не нужно
 - Для запуска из исходников / JAR: **Java 23** (OpenJDK или аналог)
 - Минимум **512 MB RAM** (рекомендуется 2 GB для больших файлов)
-
----
 
 ## Установка и запуск
 
@@ -96,8 +88,6 @@ java -jar target/anyconvert-1.10.jar
 
 Скрипт собирает JAR только с windows-x86_64 нативками (`-Prelease`), оборачивает его launch4j в один exe и собирает Inno Setup установщик с подписанным exe и встроенным JRE.
 
----
-
 ## Использование
 
 1. Откройте вкладку нужного типа: **Картинки**, **Документы**, **Видео** или **Аудио**
@@ -110,8 +100,6 @@ java -jar target/anyconvert-1.10.jar
 5. Нажмите **CONVERT**
 
 Прогресс и статус каждого файла отображаются в таблице и лог-области.
-
----
 
 ## Зависимости
 
@@ -128,11 +116,9 @@ java -jar target/anyconvert-1.10.jar
 | commons-csv / Mammoth / CommonMark / Jsoup | 1.11 / 1.11 / 0.22 / 1.23 | CSV, DOCX→HTML, MD→HTML, HTML→текст |
 | JUnit Jupiter | 5.10.2 | Тесты |
 
----
-
 ## Архитектура
 
-```
+```text
 src/main/java/zvezdo4et/anyconvert/
 ├── AnyConvertApplication.java   — точка входа JavaFX, создаёт вкладки
 ├── Main.java                    — launcher
@@ -153,8 +139,6 @@ src/main/java/zvezdo4et/anyconvert/
 └── util/                        — ConversionValidator, FfmpegLoader, ImageIOUtils и др.
 ```
 
----
-
 ## Тесты
 
 ```bash
@@ -168,8 +152,6 @@ mvn test
 - Видео и аудио (`MediaConverterTest`): контейнеры, извлечение звука, валидность выходных файлов
 - Модель `FileTask` и `StatsService` — счётчики конвертаций и ZIP
 
----
-
 ## Известные ограничения
 
 - **HEIC** — запись не поддерживается на Windows (нет лицензированного H.265 энкодера в ffmpeg-platform)
@@ -177,8 +159,6 @@ mvn test
 - **AI** — читается как PDF; записывается как PDF с PS-заголовком
 - **DWG / DXF / BPG** — только чтение
 - Расширенные маршруты документов требуют установленный LibreOffice или Microsoft Office
-
----
 
 ## Лицензия
 
